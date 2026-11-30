@@ -11,21 +11,24 @@ use nd_pdk::{
 };
 use playlist::{SongFilters, generate_daily_mixes, generate_my_vibe};
 
-const SCHEDULE_UPDATE_ID: &str = "update";
+const SCHEDULE_DAILY_ID: &str = "daily";
+const SCHEDULE_MINUTELY_ID: &str = "minutely";
 
 #[derive(Default)]
 struct SmartPlugin;
 
 impl InitProvider for SmartPlugin {
     fn on_init(&self) -> Result<(), nd_pdk::lifecycle::Error> {
-        scheduler::schedule_recurring("*/10 * * * *", SCHEDULE_UPDATE_ID, SCHEDULE_UPDATE_ID)
+        scheduler::schedule_recurring("*/10 * * * *", SCHEDULE_MINUTELY_ID, SCHEDULE_MINUTELY_ID)
+            .map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
+        scheduler::schedule_recurring("0~59 5 * * *", SCHEDULE_DAILY_ID, SCHEDULE_DAILY_ID)
             .map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
         Ok(())
     }
 }
 
 impl CallbackProvider for SmartPlugin {
-    fn on_callback(&self, _req: SchedulerCallbackRequest) -> Result<(), nd_pdk::scheduler::Error> {
+    fn on_callback(&self, req: SchedulerCallbackRequest) -> Result<(), nd_pdk::scheduler::Error> {
         let audiomuse_url = config::get("audiomuse_url")
             .map_err(|err| nd_pdk::scheduler::Error::new(err.to_string()))?
             .ok_or_else(|| nd_pdk::scheduler::Error::new("config: audiomuse/url is required"))?;
@@ -45,23 +48,30 @@ impl CallbackProvider for SmartPlugin {
         let users =
             users::get_users().map_err(|err| nd_pdk::scheduler::Error::new(err.to_string()))?;
 
-        for user in users {
-            if let Err(err) = generate_my_vibe(&am_client, &user.user_name, &song_filters) {
-                warn!(
-                    "Failed to create My Vibe mix for {}: {}",
-                    &user.user_name, err
-                );
-            } else {
-                info!("Saved My Vibe mix for {}", &user.user_name);
+        match req.payload.as_str() {
+            SCHEDULE_MINUTELY_ID => {
+                for user in &users {
+                    match generate_my_vibe(&am_client, &user.user_name, &song_filters) {
+                        Ok(_) => info!("Saved My Vibe mix for {}", &user.user_name),
+                        Err(err) => warn!(
+                            "Failed to create My Vibe mix for {}: {}",
+                            &user.user_name, err
+                        ),
+                    }
+                }
             }
-            if let Err(err) = generate_daily_mixes(&am_client, &user.user_name, &song_filters) {
-                warn!(
-                    "Failed to create Daily Mixes for {}: {}",
-                    &user.user_name, err
-                );
-            } else {
-                info!("Saved Daily Mixes for {}", &user.user_name);
+            SCHEDULE_DAILY_ID => {
+                for user in &users {
+                    match generate_daily_mixes(&am_client, &user.user_name, &song_filters) {
+                        Ok(_) => info!("Saved Daily Mixes for {}", &user.user_name),
+                        Err(err) => warn!(
+                            "Failed to create Daily Mixes for {}: {}",
+                            &user.user_name, err
+                        ),
+                    }
+                }
             }
+            _ => warn!("Unknown schedule payload: {}", req.payload),
         }
 
         Ok(())
