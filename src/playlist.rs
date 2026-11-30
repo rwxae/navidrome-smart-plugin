@@ -18,6 +18,7 @@ use nd_pdk::{
 use crate::{
     analysis::{calc_listening_profile, cluster_songs, guess_mood},
     audiomuse::{self, AlchemyReqBody, AlchemyReqItem},
+    config::SongFilters,
     subsonic::{self, SubsonicResponseData},
 };
 
@@ -91,31 +92,6 @@ impl Playlist {
                 }
             }
         }
-    }
-}
-
-#[derive(Default)]
-pub struct SongFilters {
-    exclude_libraries: Vec<i32>,
-    // Other Ideas:
-    // include_missing: bool (default: false)
-    // rating_gte: Option<i32>
-    // avg_rating_gte: Option<f64>
-    // exclude_tags: Vec<String>
-    // exclude_genres: Vec<String>
-}
-
-impl SongFilters {
-    pub fn exclude_libraries(mut self, libraries: impl IntoIterator<Item = i32>) -> Self {
-        self.exclude_libraries.extend(libraries);
-        self
-    }
-
-    pub fn matches(&self, track: &Track) -> bool {
-        if self.exclude_libraries.contains(&track.library_id) {
-            return false;
-        }
-        true
     }
 }
 
