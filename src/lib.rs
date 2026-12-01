@@ -3,15 +3,18 @@ mod audiomuse;
 mod config;
 mod playlist;
 mod subsonic;
+mod task;
 
-use config::Config;
-use extism_pdk::{info, warn};
+use extism_pdk::warn;
 use nd_pdk::{
     host::{scheduler, users},
     lifecycle::InitProvider,
     scheduler::{CallbackProvider, SchedulerCallbackRequest},
+    taskworker::TaskExecuteProvider,
 };
-use playlist::{generate_daily_mixes, generate_my_vibe};
+use task::create_queue;
+
+use crate::task::{Task, TaskKind, clear_queue, match_queue};
 
 const SCHEDULE_DAILY_ID: &str = "daily";
 const SCHEDULE_MINUTELY_ID: &str = "minutely";
@@ -21,26 +24,18 @@ struct SmartPlugin;
 
 impl InitProvider for SmartPlugin {
     fn on_init(&self) -> Result<(), nd_pdk::lifecycle::Error> {
-        let config = Config::get().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
-        let am_client =
-            audiomuse::Client::new(config.audiomuse_url.clone(), config.audiomuse_token.clone());
+        create_queue().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
+        clear_queue().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
+
         let users =
             users::get_users().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
 
         for user in &users {
-            match generate_my_vibe(&am_client, &user.user_name, &config.filters) {
-                Ok(_) => info!("Saved My Vibe mix for {}", &user.user_name),
-                Err(err) => warn!(
-                    "Failed to create My Vibe mix for {}: {}",
-                    &user.user_name, err
-                ),
+            if let Err(err) = Task::new(&user.user_name, TaskKind::MyVibe).enqueue() {
+                warn!("Failed to enqueue a task: {}", err);
             }
-            match generate_daily_mixes(&am_client, &user.user_name, &config.filters) {
-                Ok(_) => info!("Saved Daily Mixes for {}", &user.user_name),
-                Err(err) => warn!(
-                    "Failed to create Daily Mixes for {}: {}",
-                    &user.user_name, err
-                ),
+            if let Err(err) = Task::new(&user.user_name, TaskKind::DailyMix).enqueue() {
+                warn!("Failed to enqueue a task: {}", err);
             }
         }
 
@@ -55,32 +50,21 @@ impl InitProvider for SmartPlugin {
 
 impl CallbackProvider for SmartPlugin {
     fn on_callback(&self, req: SchedulerCallbackRequest) -> Result<(), nd_pdk::scheduler::Error> {
-        let config = Config::get().map_err(|err| nd_pdk::scheduler::Error::new(err.to_string()))?;
-        let am_client =
-            audiomuse::Client::new(config.audiomuse_url.clone(), config.audiomuse_token.clone());
         let users =
             users::get_users().map_err(|err| nd_pdk::scheduler::Error::new(err.to_string()))?;
 
         match req.payload.as_str() {
             SCHEDULE_MINUTELY_ID => {
                 for user in &users {
-                    match generate_my_vibe(&am_client, &user.user_name, &config.filters) {
-                        Ok(_) => info!("Saved My Vibe mix for {}", &user.user_name),
-                        Err(err) => warn!(
-                            "Failed to create My Vibe mix for {}: {}",
-                            &user.user_name, err
-                        ),
+                    if let Err(err) = Task::new(&user.user_name, TaskKind::MyVibe).enqueue() {
+                        warn!("Failed to enqueue a task: {}", err);
                     }
                 }
             }
             SCHEDULE_DAILY_ID => {
                 for user in &users {
-                    match generate_daily_mixes(&am_client, &user.user_name, &config.filters) {
-                        Ok(_) => info!("Saved Daily Mixes for {}", &user.user_name),
-                        Err(err) => warn!(
-                            "Failed to create Daily Mixes for {}: {}",
-                            &user.user_name, err
-                        ),
+                    if let Err(err) = Task::new(&user.user_name, TaskKind::DailyMix).enqueue() {
+                        warn!("Failed to enqueue a task: {}", err);
                     }
                 }
             }
@@ -91,5 +75,27 @@ impl CallbackProvider for SmartPlugin {
     }
 }
 
+impl TaskExecuteProvider for SmartPlugin {
+    fn on_task_execute(
+        &self,
+        req: nd_pdk::taskworker::TaskExecuteRequest,
+    ) -> Result<String, nd_pdk::taskworker::Error> {
+        if !match_queue(&req.queue_name) {
+            return Err(nd_pdk::taskworker::Error::new(format!(
+                "Ignoring unknown queue: {}",
+                req.queue_name
+            )));
+        }
+        Task::try_from(req.payload.as_slice())
+            .map_err(|err| nd_pdk::taskworker::Error::new(err.to_string()))
+            .and_then(|task| {
+                task.dispatch()
+                    .map_err(|err| nd_pdk::taskworker::Error::new(err.to_string()))
+            })
+            .map(|_| "".into())
+    }
+}
+
 nd_pdk::register_lifecycle_init!(SmartPlugin);
 nd_pdk::register_scheduler_callback!(SmartPlugin);
+nd_pdk::register_taskworker_task_execute!(SmartPlugin);

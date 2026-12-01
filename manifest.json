@@ -87,6 +87,11 @@
     "subsonicapi": {
       "reason": "To access library data and to save playlists"
     },
+    "taskqueue": {
+      "reason": "To analyze audio embeddings in the background",
+      "maxConcurrency": 1,
+      "maxTaskDuration": 300
+    },
     "users": {
       "reason": "To access scrobbles and to save playlists"
     }

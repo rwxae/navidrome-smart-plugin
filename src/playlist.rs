@@ -18,7 +18,7 @@ use nd_pdk::{
 use crate::{
     analysis::{calc_listening_profile, cluster_songs, guess_mood},
     audiomuse::{self, AlchemyReqBody, AlchemyReqItem},
-    config::SongFilters,
+    config::Config,
     subsonic::{self, SubsonicResponseData},
 };
 
@@ -126,11 +126,10 @@ fn find_song(id: &str, user: &str) -> Option<Track> {
     .flatten()
 }
 
-pub fn generate_my_vibe(
-    am_client: &audiomuse::Client,
-    user: &str,
-    filters: &SongFilters,
-) -> Result<(), Error> {
+pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
+    let config = Config::get()?;
+    let am_client = audiomuse::Client::new(config.audiomuse_url, config.audiomuse_token);
+
     let (scrobbles, _) = scrobbleretriever::get_scrobbles(
         user,
         ScrobbleOptions {
@@ -140,7 +139,7 @@ pub fn generate_my_vibe(
         },
     )?;
 
-    let items: Vec<_> = guess_mood(&scrobbles, am_client)?
+    let items: Vec<_> = guess_mood(&scrobbles, &am_client)?
         .into_iter()
         .inspect(|(mood, cluster)| info!("Seeding: mood:{mood}, cluster:{cluster}"))
         .map(|(mood, cluster)| AlchemyReqItem {
@@ -162,7 +161,7 @@ pub fn generate_my_vibe(
         .results
         .into_iter()
         .filter_map(|item| find_song(&item.item_id, user))
-        .filter(|track| filters.matches(track))
+        .filter(|track| config.filters.matches(track))
         .map(|song| song.id)
         .collect();
 
@@ -172,11 +171,10 @@ pub fn generate_my_vibe(
     Ok(())
 }
 
-pub fn generate_daily_mixes(
-    am_client: &audiomuse::Client,
-    user: &str,
-    filters: &SongFilters,
-) -> Result<(), Error> {
+pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
+    let config = Config::get()?;
+    let am_client = audiomuse::Client::new(config.audiomuse_url, config.audiomuse_token);
+
     let six_months_ago =
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64 - 60 * 60 * 24 * 180;
     let scrobbles = get_scrobbles(user, six_months_ago)?;
@@ -188,7 +186,7 @@ pub fn generate_daily_mixes(
     let best_songs: Vec<_> = listened_songs
         .into_iter()
         .filter_map(|(id, _)| find_song(id, user))
-        .filter(|track| filters.matches(track))
+        .filter(|track| config.filters.matches(track))
         .filter_map(|track| {
             am_client
                 .get_embedding(&track.id)
@@ -233,7 +231,7 @@ pub fn generate_daily_mixes(
             .results
             .into_iter()
             .filter_map(|item| find_song(&item.item_id, user))
-            .filter(|track| filters.matches(track));
+            .filter(|track| config.filters.matches(track));
 
         let mut track_list = Vec::with_capacity(51);
         for song in best_songs {
