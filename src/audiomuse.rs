@@ -125,7 +125,7 @@ impl Client {
         } else {
             serde_json::from_slice::<ApiError>(&res.body)
                 .map_err(Into::<Error>::into)
-                .and_then(|err| Err(Error::new(err)))
+                .and_then(|err| Err(anyhow!(err)))
         }
     }
 

@@ -19,7 +19,7 @@ use crate::{
     analysis::{calc_listening_profile, cluster_songs, guess_mood},
     audiomuse::{self, AlchemyReqBody, AlchemyReqItem},
     config::Config,
-    subsonic::{self, SubsonicResponseData},
+    subsonic::{self, SubsonicResponseError},
 };
 
 const PLAYLIST_MAX_SIZE: u32 = 100;
@@ -61,35 +61,28 @@ impl Playlist {
         let maybe_id = kvstore::get(cache_key)?.and_then(|bytes| String::from_utf8(bytes).ok());
         let is_cached = maybe_id.is_some();
 
-        let response = subsonic::create_playlist(&self.owner, title, songs, maybe_id)?;
-
-        match response.response.data {
-            SubsonicResponseData::Success(data) => {
+        let response = subsonic::create_playlist(&self.owner, title, songs, maybe_id);
+        match response {
+            Ok(data) => {
                 if !is_cached {
-                    kvstore::set(cache_key, data.playlist.id.clone().into_bytes())?;
+                    kvstore::set(
+                        cache_key,
+                        data.response.payload.playlist.id.clone().into_bytes(),
+                    )?;
                 }
                 Ok(())
             }
-            SubsonicResponseData::Failed(error) => {
-                if error.error.code != 70 {
-                    return Err(anyhow!(
-                        "Failed to save {} playlist: {}",
-                        title,
-                        error.error.message
-                    ));
+            Err(err) => {
+                let err = err.downcast::<SubsonicResponseError>()?;
+                if err.response.payload.error.code != 70 {
+                    return Err(anyhow!(err));
                 }
-                let response = subsonic::create_playlist(&self.owner, title, songs, None::<&str>)?;
-                match response.response.data {
-                    SubsonicResponseData::Success(data) => {
-                        kvstore::set(cache_key, data.playlist.id.clone().into_bytes())?;
-                        Ok(())
-                    }
-                    SubsonicResponseData::Failed(error) => Err(anyhow!(
-                        "Failed to re-create playlist {}: {}",
-                        title,
-                        error.error.message
-                    )),
-                }
+                let data = subsonic::create_playlist(&self.owner, title, songs, None::<&str>)?;
+                kvstore::set(
+                    cache_key,
+                    data.response.payload.playlist.id.clone().into_bytes(),
+                )?;
+                Ok(())
             }
         }
     }

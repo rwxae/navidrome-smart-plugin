@@ -1,8 +1,8 @@
 use std::fmt::Display;
 
-use anyhow::Error;
+use anyhow::{Error, anyhow};
 use nd_pdk::host::subsonicapi;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de};
 use urlencoding::encode;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -21,35 +21,55 @@ pub struct SubsonicResponseBody<T> {
     pub open_subsonic: bool,
 
     #[serde(flatten)]
-    pub data: SubsonicResponseData<T>,
+    pub payload: T,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum SubsonicResponseData<T> {
-    Success(T),
-    Failed(SubsonicError),
+pub struct SubsonicResponseError {
+    #[serde(rename = "subsonic-response")]
+    pub response: SubsonicResponseBody<SubsonicResponseErrorBody>,
+}
+
+impl std::fmt::Display for SubsonicResponseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {}",
+            self.response.payload.error.code, self.response.payload.error.message,
+        )
+    }
+}
+
+impl std::error::Error for SubsonicResponseError {}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SubsonicResponseErrorBody {
+    pub error: SubsonicResponseErrorDetails,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct SubsonicError {
-    pub error: SubsonicErrorContent,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct SubsonicErrorContent {
+pub struct SubsonicResponseErrorDetails {
     pub code: i32,
     pub message: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct CreatePlaylistResponse {
-    pub playlist: CreatePlaylistResponseContent,
+    pub playlist: CreatePlaylistResponseDetails,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct CreatePlaylistResponseContent {
+pub struct CreatePlaylistResponseDetails {
     pub id: String,
+}
+
+fn subsonic_call<T: de::DeserializeOwned>(uri: &str) -> Result<T, Error> {
+    let response = subsonicapi::call(uri)?;
+    if let Ok(value) = serde_json::from_str::<T>(&response) {
+        return Ok(value);
+    };
+    let err = serde_json::from_str::<SubsonicResponseError>(&response)?;
+    Err(anyhow!(err))
 }
 
 pub fn create_playlist<T>(
@@ -75,5 +95,5 @@ where
     if let Some(id) = id {
         uri += &format!("&playlistId={}", encode(&id.to_string()));
     }
-    serde_json::from_str(&subsonicapi::call(&uri)?).map_err(Into::into)
+    subsonic_call(&uri)
 }
