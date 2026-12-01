@@ -29,8 +29,8 @@ pub fn match_queue(candidate: &str) -> bool {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Task {
-    user: String,
-    kind: TaskKind,
+    pub user: String,
+    pub kind: TaskKind,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -5,7 +5,7 @@ mod playlist;
 mod subsonic;
 mod task;
 
-use extism_pdk::warn;
+use extism_pdk::{info, warn};
 use nd_pdk::{
     host::{scheduler, users},
     lifecycle::InitProvider,
@@ -90,6 +90,7 @@ impl TaskExecuteProvider for SmartPlugin {
             .map_err(|err| nd_pdk::taskworker::Error::new(err.to_string()))
             .and_then(|task| {
                 task.dispatch()
+                    .inspect(|_| info!("Finished a task {:?} for {}", task.kind, task.user))
                     .map_err(|err| nd_pdk::taskworker::Error::new(err.to_string()))
             })
             .map(|_| "".into())
