@@ -14,6 +14,7 @@ use nd_pdk::{
     },
     types::{SongRef, Track},
 };
+use rand::seq::SliceRandom;
 
 use crate::{
     analysis::{calc_listening_profile, cluster_songs, guess_mood},
@@ -198,11 +199,16 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
             .push(song.item_id.clone());
     }
 
+    let mut rng = rand::rng();
+
+    let familiar_count: usize = 30;
+    let playlist_size: usize = 50;
+
     for (cluster, mut songs) in songs_by_cluster {
         songs.sort_by(|a, b| profile[b].total_cmp(&profile[a]));
-        let best_songs: Vec<_> = songs.into_iter().take(17).collect();
+        let familiar_songs: Vec<_> = songs.into_iter().take(familiar_count).collect();
 
-        let items = best_songs
+        let items = familiar_songs
             .iter()
             .map(|id| AlchemyReqItem {
                 id: id.clone(),
@@ -213,34 +219,22 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
 
         let alchemy_body = AlchemyReqBody {
             items,
-            n: 50, // Grab a little more so we can skip filtered songs
+            n: playlist_size as u32, // Grab a little more so we can skip filtered songs
             subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
             temperature: ALCHEMY_TEMPERATURE,
         };
 
-        let mut similar_songs = am_client
+        let similar_songs = am_client
             .alchemy(&alchemy_body)?
             .results
             .into_iter()
             .filter_map(|item| find_song(&item.item_id, user))
-            .filter(|track| config.filters.matches(track));
+            .filter(|track| config.filters.matches(track))
+            .take(playlist_size - familiar_songs.len())
+            .map(|track| track.id);
 
-        let mut track_list = Vec::with_capacity(51);
-        for song in best_songs {
-            track_list.push(song);
-            if let Some(similar_song) = similar_songs.next() {
-                track_list.push(similar_song.id.clone());
-            }
-            if let Some(similar_song) = similar_songs.next() {
-                track_list.push(similar_song.id.clone());
-            }
-        }
-
-        while track_list.len() < 51
-            && let Some(track) = similar_songs.next()
-        {
-            track_list.push(track.id.clone());
-        }
+        let mut track_list: Vec<_> = familiar_songs.into_iter().chain(similar_songs).collect();
+        track_list.shuffle(&mut rng);
 
         let playlist = Playlist::new(PlaylistKind::DailyMix((cluster + 1) as u8), user.to_owned());
         playlist.save(&track_list)?;

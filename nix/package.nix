@@ -15,7 +15,7 @@ buildNavidromeRustPlugin (finalAttrs: {
 
   src = ../.;
 
-  cargoHash = "sha256-sA2McxoXwGWtaZ0u6LakaTOk/tQZAENmBYBVYrVKbSw=";
+  cargoHash = "sha256-Bdrjs6/hbNUNCUayaWLL5Z1WBIsuCVHtCYZOtuWKsF4=";
 
   doCheck = true;
 
