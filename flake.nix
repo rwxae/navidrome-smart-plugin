@@ -38,12 +38,13 @@
         default = pkgs.mkShell {
           inherit (self.checks.${pkgs.stdenv.hostPlatform.system}.pre-commit-check) shellHook;
           packages = with pkgs; [
-            cargo
             cargo-expand
             clippy
             rust-analyzer
-            rustc
             rustfmt
+            pkgsCross.wasi32.buildPackages.cargo
+            pkgsCross.wasi32.buildPackages.rustc
+            pkgsCross.wasi32.buildPackages.lld
           ];
         };
       });
