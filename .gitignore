@@ -2,6 +2,10 @@
 
 /.pre-commit-config.yaml
 
+/sandbox/data
+/sandbox/music
+/sandbox/music2
+
 # Added by cargo
 
 /target

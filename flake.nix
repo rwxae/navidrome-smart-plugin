@@ -35,18 +35,26 @@
       });
 
       devShells = eachSystem (pkgs: {
-        default = pkgs.mkShell {
-          inherit (self.checks.${pkgs.stdenv.hostPlatform.system}.pre-commit-check) shellHook;
-          packages = with pkgs; [
-            cargo-expand
-            clippy
-            rust-analyzer
-            rustfmt
-            pkgsCross.wasi32.buildPackages.cargo
-            pkgsCross.wasi32.buildPackages.rustc
-            pkgsCross.wasi32.buildPackages.lld
-          ];
-        };
+        default =
+          let
+            build-plugin = pkgs.writeShellApplication {
+              name = "build-plugin";
+              text = builtins.readFile ./sandbox/build.sh;
+            };
+          in
+          pkgs.mkShell {
+            inherit (self.checks.${pkgs.stdenv.hostPlatform.system}.pre-commit-check) shellHook;
+            packages = with pkgs; [
+              build-plugin
+              cargo-expand
+              clippy
+              rust-analyzer
+              rustfmt
+              pkgsCross.wasi32.buildPackages.cargo
+              pkgsCross.wasi32.buildPackages.rustc
+              pkgsCross.wasi32.buildPackages.lld
+            ];
+          };
       });
     };
 }
