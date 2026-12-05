@@ -184,7 +184,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
                 .inspect_err(|err| warn!("Failed to fetch song embedding: {}", err))
                 .ok()
         })
-        .take(250)
+        .take(500)
         .collect();
 
     let clusters = cluster_songs(&best_songs)?;
