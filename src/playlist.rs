@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    fmt::Display,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, fmt::Display};
 
 use anyhow::{Error, anyhow};
 use extism_pdk::warn;
@@ -168,8 +164,10 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
     let config = Config::get()?;
     let am_client = audiomuse::Client::new(config.audiomuse_url, config.audiomuse_token);
 
-    let six_months_ago =
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64 - 60 * 60 * 24 * 180;
+    let Some(latest_scrobble) = scrobbleretriever::get_last_timestamp(user)? else {
+        return Err(anyhow!("user {} has no scrobbles", user));
+    };
+    let six_months_ago = latest_scrobble - 60 * 60 * 24 * 180;
     let scrobbles = get_scrobbles(user, six_months_ago)?;
 
     let profile = calc_listening_profile(&scrobbles);
