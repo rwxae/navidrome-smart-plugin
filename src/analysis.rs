@@ -147,10 +147,11 @@ pub fn calc_listening_profile(scrobbles: &[ScrobbleRef]) -> HashMap<String, f64>
 
     let mut profile: HashMap<String, f64> = HashMap::new();
 
-    let now_total_seconds = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("System time should be after UNIX EPOCH")
-        .as_secs_f64();
+    let Some(latest_scrobble) = scrobbles.first() else {
+        return profile;
+    };
+
+    let now_total_seconds = latest_scrobble.submission_time as f64 + 60.0 * 60.0;
 
     for scrobble in scrobbles {
         let age = (now_total_seconds - scrobble.submission_time as f64) / 60.0 / 60.0 / 24.0;
