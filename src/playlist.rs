@@ -85,9 +85,9 @@ impl Playlist {
     }
 }
 
-fn get_scrobbles(user: &str, from_timestamp: i64) -> Result<Vec<ScrobbleRef>, Error> {
+fn get_scrobbles(user: &str, from_timestamp: Option<i64>) -> Result<Vec<ScrobbleRef>, Error> {
     let mut options = Some(ScrobbleOptions {
-        from_timestamp: Some(from_timestamp),
+        from_timestamp,
         descending: true,
         ..Default::default()
     });
@@ -168,7 +168,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
         return Err(anyhow!("user {} has no scrobbles", user));
     };
     let six_months_ago = latest_scrobble - 60 * 60 * 24 * 180;
-    let scrobbles = get_scrobbles(user, six_months_ago)?;
+    let scrobbles = get_scrobbles(user, Some(six_months_ago))?;
 
     let profile = calc_listening_profile(&scrobbles);
 
