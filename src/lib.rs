@@ -17,7 +17,6 @@ use task::create_queue;
 use crate::task::{Task, TaskKind, clear_queue, match_queue};
 
 const SCHEDULE_DAILY_ID: &str = "daily";
-const SCHEDULE_MINUTELY_ID: &str = "minutely";
 
 #[derive(Default)]
 struct SmartPlugin;
@@ -39,8 +38,6 @@ impl InitProvider for SmartPlugin {
             }
         }
 
-        scheduler::schedule_recurring("*/10 * * * *", SCHEDULE_MINUTELY_ID, SCHEDULE_MINUTELY_ID)
-            .map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
         scheduler::schedule_recurring("0~59 5 * * *", SCHEDULE_DAILY_ID, SCHEDULE_DAILY_ID)
             .map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
 
@@ -54,15 +51,11 @@ impl CallbackProvider for SmartPlugin {
             users::get_users().map_err(|err| nd_pdk::scheduler::Error::new(err.to_string()))?;
 
         match req.payload.as_str() {
-            SCHEDULE_MINUTELY_ID => {
+            SCHEDULE_DAILY_ID => {
                 for user in &users {
                     if let Err(err) = Task::new(&user.user_name, TaskKind::MyVibe).enqueue() {
                         warn!("Failed to enqueue a task: {}", err);
                     }
-                }
-            }
-            SCHEDULE_DAILY_ID => {
-                for user in &users {
                     if let Err(err) = Task::new(&user.user_name, TaskKind::DailyMix).enqueue() {
                         warn!("Failed to enqueue a task: {}", err);
                     }
