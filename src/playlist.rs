@@ -1,4 +1,7 @@
-use std::{collections::HashMap, fmt::Display};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Display,
+};
 
 use anyhow::{Error, anyhow};
 use extism_pdk::warn;
@@ -13,7 +16,7 @@ use nd_pdk::{
 use rand::seq::SliceRandom;
 
 use crate::{
-    analysis::{calc_listening_profile, cluster_songs, guess_mood},
+    analysis::{build_user_profile, calc_listening_weights, cluster_songs, rank_candidate},
     audiomuse::{self, AlchemyReqBody, AlchemyReqItem},
     config::Config,
     subsonic::{self, SubsonicResponseError},
@@ -120,42 +123,91 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
     let config = Config::get()?;
     let am_client = audiomuse::Client::new(config.audiomuse_url, config.audiomuse_token);
 
-    let (scrobbles, _) = scrobbleretriever::get_scrobbles(
-        user,
-        ScrobbleOptions {
-            descending: true,
-            max_items: 15,
-            ..Default::default()
-        },
-    )?;
+    let scrobbles = get_scrobbles(user, None)?;
+    if scrobbles.is_empty() {
+        return Err(anyhow!("user {} has no scrobbles", user));
+    }
 
-    let items: Vec<_> = guess_mood(&scrobbles, &am_client)?
+    let unique_song_ids: HashSet<String> =
+        scrobbles.iter().map(|s| s.media_file_id.clone()).collect();
+
+    let tracks: HashMap<String, Track> = unique_song_ids
+        .iter()
+        .filter_map(|id| find_song(id, user).map(|track| (id.to_owned(), track)))
+        .collect();
+
+    let embeddings: HashMap<String, Vec<f64>> = unique_song_ids
+        .iter()
+        .filter_map(|id| {
+            am_client
+                .get_embedding_cached(id)
+                .inspect_err(|err| warn!("{}", err))
+                .ok()
+                .map(|embedding| (id.to_owned(), embedding))
+        })
+        .collect();
+
+    let (avg_embedding, scores) = build_user_profile(&scrobbles, &tracks, &embeddings)
+        .ok_or_else(|| anyhow!("failed to build a profile for {}", user))?;
+
+    let mut scored_songs: Vec<_> = scores.iter().collect();
+    scored_songs.sort_by(|a, b| b.1.total_cmp(a.1));
+    let top_50_songs: Vec<String> = scored_songs
         .into_iter()
-        .map(|(mood, cluster)| AlchemyReqItem {
-            id: format!("{mood}:{cluster}"),
+        .map(|(id, _)| id.clone())
+        .take(50)
+        .collect();
+
+    let items: Vec<_> = top_50_songs
+        .iter()
+        .map(|id| AlchemyReqItem {
+            id: id.clone(),
             op: "ADD".into(),
-            r#type: "mood".into(),
+            r#type: "song".into(),
         })
         .collect();
 
     let alchemy_body = AlchemyReqBody {
         items,
-        n: PLAYLIST_MAX_SIZE,
+        n: 500,
         subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
-        temperature: ALCHEMY_TEMPERATURE,
+        temperature: 0.4,
     };
 
-    let songs: Vec<_> = am_client
+    let mut candidates: Vec<_> = am_client
         .alchemy(&alchemy_body)?
         .results
         .into_iter()
-        .filter_map(|item| find_song(&item.item_id, user))
+        .filter_map(|i| find_song(&i.item_id, user))
         .filter(|track| config.filters.matches(track))
-        .map(|song| song.id)
+        .filter_map(|track| {
+            if let Some(embedding) = embeddings.get(&track.id) {
+                Some((track.id, embedding.clone()))
+            } else if let Ok(embedding) = am_client.get_embedding_cached(&track.id) {
+                Some((track.id, embedding))
+            } else {
+                warn!("Failed to fetch embedding for candidate {}", track.id);
+                None
+            }
+        })
+        .map(|(id, embedding)| {
+            let score = scores.get(&id).copied().unwrap_or(0.0);
+            (id, rank_candidate(&avg_embedding, &embedding, score))
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    let mut top_songs: Vec<String> = candidates
+        .into_iter()
+        .map(|(id, _)| id)
+        .take(PLAYLIST_MAX_SIZE as usize)
         .collect();
 
+    let mut rng = rand::rng();
+    top_songs.shuffle(&mut rng);
+
     let playlist = Playlist::new(PlaylistKind::MyVibe, user.to_owned());
-    playlist.save(&songs)?;
+    playlist.save(&top_songs)?;
 
     Ok(())
 }
@@ -170,31 +222,29 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
     let six_months_ago = latest_scrobble - 60 * 60 * 24 * 180;
     let scrobbles = get_scrobbles(user, Some(six_months_ago))?;
 
-    let profile = calc_listening_profile(&scrobbles);
+    let profile = calc_listening_weights(&scrobbles, 45.0);
 
     let mut listened_songs = profile.iter().collect::<Vec<_>>();
     listened_songs.sort_by(|a, b| b.1.total_cmp(a.1));
-    let best_songs: Vec<_> = listened_songs
+    let (best_songs, best_songs_embeddings): (Vec<_>, Vec<_>) = listened_songs
         .into_iter()
         .filter_map(|(id, _)| find_song(id, user))
         .filter(|track| config.filters.matches(track))
         .filter_map(|track| {
             am_client
-                .get_embedding(&track.id)
+                .get_embedding_cached(&track.id)
                 .inspect_err(|err| warn!("Failed to fetch song embedding: {}", err))
                 .ok()
+                .map(|embedding| (track.id, embedding))
         })
         .take(500)
-        .collect();
+        .unzip();
 
-    let clusters = cluster_songs(&best_songs)?;
+    let clusters = cluster_songs(&best_songs_embeddings)?;
 
     let mut songs_by_cluster: HashMap<usize, Vec<String>> = std::collections::HashMap::new();
-    for (song, cluster) in best_songs.into_iter().zip(clusters) {
-        songs_by_cluster
-            .entry(cluster)
-            .or_default()
-            .push(song.item_id.clone());
+    for (id, cluster) in best_songs.into_iter().zip(clusters) {
+        songs_by_cluster.entry(cluster).or_default().push(id);
     }
 
     let mut rng = rand::rng();

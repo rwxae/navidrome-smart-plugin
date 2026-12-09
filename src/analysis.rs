@@ -8,10 +8,10 @@ use anyhow::{Error, anyhow};
 use extism_pdk::warn;
 use linfa::prelude::*;
 use linfa_clustering::KMeans;
-use nd_pdk::host::scrobbleretriever::ScrobbleRef;
+use nd_pdk::{host::scrobbleretriever::ScrobbleRef, types::Track};
 use ndarray::Array1;
 
-use crate::audiomuse::{self, CentroidMetadata, GetEmbeddingResponse, SongScore, SongScoreMood};
+use crate::audiomuse::{self, CentroidMetadata, SongScore, SongScoreMood};
 
 pub fn guess_mood(
     scrobbles: &[ScrobbleRef],
@@ -142,33 +142,7 @@ fn get_best_cluster(clusters: &[CentroidMetadata], genres: &HashMap<String, f64>
         .expect("At least one cluster for the given mood")
 }
 
-pub fn calc_listening_profile(scrobbles: &[ScrobbleRef]) -> HashMap<String, f64> {
-    let decay_rate = LN_2 / 45.0;
-
-    let mut profile: HashMap<String, f64> = HashMap::new();
-
-    let Some(latest_scrobble) = scrobbles.first() else {
-        return profile;
-    };
-
-    let now_total_seconds = latest_scrobble.submission_time as f64 + 60.0 * 60.0;
-
-    for scrobble in scrobbles {
-        let age = (now_total_seconds - scrobble.submission_time as f64) / 60.0 / 60.0 / 24.0;
-        let decay_factor = (-decay_rate * age).exp();
-        *profile
-            .entry(scrobble.media_file_id.to_owned())
-            .or_insert(0.0) += decay_factor;
-    }
-
-    for weight in profile.values_mut() {
-        *weight = weight.ln_1p();
-    }
-
-    profile
-}
-
-pub fn cluster_songs(songs: &[GetEmbeddingResponse]) -> Result<Vec<usize>, Error> {
+pub fn cluster_songs(songs: &[Vec<f64>]) -> Result<Vec<usize>, Error> {
     if songs.is_empty() {
         return Err(Error::msg(
             "Failed to perform clustering: empty list of songs",
@@ -176,10 +150,10 @@ pub fn cluster_songs(songs: &[GetEmbeddingResponse]) -> Result<Vec<usize>, Error
     }
 
     let n = songs.len();
-    let n_features = songs[0].embedding.len();
+    let n_features = songs[0].len();
     let flat: Vec<f64> = songs
         .iter()
-        .flat_map(|song| song.embedding.iter().copied())
+        .flat_map(|embedding| embedding.iter().copied())
         .collect();
 
     let xs = ndarray::Array2::from_shape_vec((n, n_features), flat)?;
@@ -193,4 +167,113 @@ pub fn cluster_songs(songs: &[GetEmbeddingResponse]) -> Result<Vec<usize>, Error
     model.predict_inplace(&xs, &mut predictions);
 
     Ok(predictions.into_iter().collect())
+}
+
+pub fn calc_listening_weights(
+    scrobbles: &[ScrobbleRef],
+    half_life_days: f64,
+) -> HashMap<String, f64> {
+    let decay_rate = LN_2 / half_life_days;
+
+    let mut weights: HashMap<String, f64> = HashMap::new();
+
+    let Some(latest_scrobble) = scrobbles.first() else {
+        return weights;
+    };
+
+    let now_total_seconds = latest_scrobble.submission_time as f64 + 60.0 * 60.0;
+
+    for scrobble in scrobbles {
+        let age = (now_total_seconds - scrobble.submission_time as f64) / 60.0 / 60.0 / 24.0;
+        let weight = (-decay_rate * age).exp();
+        *weights
+            .entry(scrobble.media_file_id.to_owned())
+            .or_insert(0.0) += weight;
+    }
+
+    weights
+}
+
+fn normalize_rating(rating: i32) -> f64 {
+    if rating == 0 {
+        0.0
+    } else {
+        (rating as f64 - 3.0) / 2.0
+    }
+}
+
+fn calc_profile_weight(sum_wr: f64, track: &Track) -> f64 {
+    let r = normalize_rating(track.rating);
+    let f = if track.starred { 1.0 } else { 0.0 };
+    0.5 * sum_wr + 0.3 * r + 0.2 * f
+}
+
+fn calc_song_score(sum_wr: f64, track: &Track) -> f64 {
+    let r = normalize_rating(track.rating);
+    let f = if track.starred { 1.0 } else { 0.0 };
+    0.1 * sum_wr.ln_1p() + 0.3 * r + 0.2 * f
+}
+
+pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+
+    let dot_product: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    let norm_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let norm_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+
+    if norm_a == 0.0 || norm_b == 0.0 {
+        return 0.0;
+    }
+
+    dot_product / (norm_a * norm_b)
+}
+
+pub fn rank_candidate(profile: &[f64], embedding: &[f64], score: f64) -> f64 {
+    let similarity = cosine_similarity(profile, embedding);
+    0.65 * similarity + 0.35 * score
+}
+
+pub fn build_user_profile(
+    scrobbles: &[ScrobbleRef],
+    tracks: &HashMap<String, Track>,
+    embeddings: &HashMap<String, Vec<f64>>,
+) -> Option<(Vec<f64>, HashMap<String, f64>)> {
+    let song_weights = calc_listening_weights(scrobbles, 60.0);
+
+    let mut song_scores: HashMap<String, f64> = HashMap::new();
+
+    let size = embeddings.values().next().map(|v| v.len()).unwrap();
+    let mut avg_embedding: Vec<f64> = vec![0.0; size];
+    let mut total_weight = 0.0;
+
+    for (song_id, &sum_wr) in &song_weights {
+        let Some(track) = tracks.get(song_id) else {
+            continue;
+        };
+        let Some(embedding) = embeddings.get(song_id) else {
+            continue;
+        };
+
+        let score = calc_song_score(sum_wr, track);
+        song_scores.insert(song_id.clone(), score);
+
+        let w = calc_profile_weight(sum_wr, track);
+        total_weight += w;
+
+        for (i, &val) in embedding.iter().enumerate() {
+            avg_embedding[i] += w * val;
+        }
+    }
+
+    if total_weight <= 0.0 {
+        return None;
+    }
+
+    for val in &mut avg_embedding {
+        *val /= total_weight;
+    }
+
+    Some((avg_embedding, song_scores))
 }
