@@ -70,7 +70,8 @@
       ]
     },
     "kvstore": {
-      "reason": "To store playlist IDs"
+      "reason": "To store playlist IDs",
+      "maxSize": "256MB"
     },
     "library": {
       "reason": "To enable matcher"
@@ -90,7 +91,7 @@
     "taskqueue": {
       "reason": "To analyze audio embeddings in the background",
       "maxConcurrency": 1,
-      "maxTaskDuration": 300
+      "maxTaskDuration": 1800
     },
     "users": {
       "reason": "To access scrobbles and to save playlists"
