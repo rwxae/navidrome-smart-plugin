@@ -97,7 +97,7 @@ Restore the backup:
 
 ```sh
 docker compose -f sandbox/compose.yaml run --rm navidrome \
-  backup restore --backup-file /data/navidrome_backup_*.db
+  backup restore --backup-file /data/navidrome_backup_<date>.db
 ```
 
 Start the dev server:
@@ -106,7 +106,14 @@ Start the dev server:
 docker compose -f sandbox/compose.yaml up -d
 ```
 
-Open `localhost:4533`, go to Plugins, and enable `smart-plugin`.
+Open [http://localhost:4533/app/#/plugin](Plugins) page and enable `smart-plugin`.
 
-After each change, run `build-plugin`. Navidrome detects the update, but you
-must re-enable the plugin manually.
+After making some changes, run `build-plugin` again to rebuild the plugin.
+Open [http://localhost:4533/app/#/plugin](Plugins) page again, re-scan the plugins
+and re-enable `smart-plugin`.
+
+You can observe the logs with this command:
+
+```sh
+docker logs -f sandbox-navidrome-1 2>&1 | grep 'plugin=smart-plugin'
+```
