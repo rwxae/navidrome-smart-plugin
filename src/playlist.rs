@@ -43,25 +43,36 @@ impl Display for PlaylistKind {
 struct Playlist {
     kind: PlaylistKind,
     owner: String,
+    tracks: Vec<String>,
 }
 
 impl Playlist {
-    fn new(kind: PlaylistKind, owner: String) -> Self {
-        Self { kind, owner }
+    fn new(kind: PlaylistKind, owner: String, tracks: Vec<String>) -> Self {
+        Self {
+            kind,
+            owner,
+            tracks,
+        }
     }
 
     fn get_cache_key(&self) -> String {
         format!("{}:{}", self.owner, self.kind)
     }
 
-    fn save(&self, songs: &[String]) -> Result<(), Error> {
+    fn reorder(&mut self) -> &Self {
+        let mut rng = rand::rng();
+        self.tracks.shuffle(&mut rng);
+        self
+    }
+
+    fn save(&self) -> Result<(), Error> {
         let cache_key = &self.get_cache_key();
         let title = &self.kind.to_string();
 
         let maybe_id = kvstore::get(cache_key)?.and_then(|bytes| String::from_utf8(bytes).ok());
         let is_cached = maybe_id.is_some();
 
-        let response = subsonic::create_playlist(&self.owner, title, songs, maybe_id);
+        let response = subsonic::create_playlist(&self.owner, title, &self.tracks, maybe_id);
         match response {
             Ok(data) => {
                 if !is_cached {
@@ -77,7 +88,8 @@ impl Playlist {
                 if err.response.payload.error.code != 70 {
                     return Err(anyhow!(err));
                 }
-                let data = subsonic::create_playlist(&self.owner, title, songs, None::<&str>)?;
+                let data =
+                    subsonic::create_playlist(&self.owner, title, &self.tracks, None::<&str>)?;
                 kvstore::set(
                     cache_key,
                     data.response.payload.playlist.id.clone().into_bytes(),
@@ -197,17 +209,15 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
         .collect();
     candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
 
-    let mut top_songs: Vec<String> = candidates
+    let top_songs: Vec<String> = candidates
         .into_iter()
         .map(|(id, _)| id)
         .take(PLAYLIST_MAX_SIZE as usize)
         .collect();
 
-    let mut rng = rand::rng();
-    top_songs.shuffle(&mut rng);
-
-    let playlist = Playlist::new(PlaylistKind::MyVibe, user.to_owned());
-    playlist.save(&top_songs)?;
+    Playlist::new(PlaylistKind::MyVibe, user.to_owned(), top_songs)
+        .reorder()
+        .save()?;
 
     Ok(())
 }
@@ -247,8 +257,6 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
         songs_by_cluster.entry(cluster).or_default().push(id);
     }
 
-    let mut rng = rand::rng();
-
     let familiar_count: usize = 30;
     let playlist_size: usize = 50;
 
@@ -281,11 +289,15 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
             .take(playlist_size - familiar_songs.len())
             .map(|track| track.id);
 
-        let mut track_list: Vec<_> = familiar_songs.into_iter().chain(similar_songs).collect();
-        track_list.shuffle(&mut rng);
+        let tracks: Vec<_> = familiar_songs.into_iter().chain(similar_songs).collect();
 
-        let playlist = Playlist::new(PlaylistKind::DailyMix((cluster + 1) as u8), user.to_owned());
-        playlist.save(&track_list)?;
+        Playlist::new(
+            PlaylistKind::DailyMix((cluster + 1) as u8),
+            user.to_owned(),
+            tracks,
+        )
+        .reorder()
+        .save()?;
     }
 
     Ok(())
