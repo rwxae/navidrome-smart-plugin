@@ -95,6 +95,25 @@ pub struct GetEmbeddingResponse {
     pub poincare_embedding: Vec<f64>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SmartFadeReqBody {
+    pub item_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SmartFadeResponseItem {
+    pub duration_seconds: f64,
+    pub fade_in_seconds: f64,
+    pub fade_out_seconds: f64,
+    pub item_id: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SmartFadeResponse {
+    pub count: usize,
+    pub results: Vec<SmartFadeResponseItem>,
+}
+
 impl Client {
     pub fn new(api_base: String, access_token: Option<String>) -> Self {
         Self {
@@ -135,6 +154,13 @@ impl Client {
 
     pub fn alchemy(&self, body: &AlchemyReqBody) -> Result<AlchemyResponse, Error> {
         let url = format!("{}/api/alchemy", self.api_base);
+        let body = serde_json::to_vec(body)?;
+        let res = self.send_http("POST", &url, body)?;
+        Self::parse_response(res)
+    }
+
+    pub fn smart_fade(&self, body: &SmartFadeReqBody) -> Result<SmartFadeResponse, Error> {
+        let url = format!("{}/api/recording_search/smart_fade", self.api_base);
         let body = serde_json::to_vec(body)?;
         let res = self.send_http("POST", &url, body)?;
         Self::parse_response(res)

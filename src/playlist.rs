@@ -17,7 +17,7 @@ use rand::seq::SliceRandom;
 
 use crate::{
     analysis::{build_user_profile, calc_listening_weights, cluster_songs, rank_candidate},
-    audiomuse::{self, AlchemyReqBody, AlchemyReqItem},
+    audiomuse::{self, AlchemyReqBody, AlchemyReqItem, SmartFadeReqBody},
     config::Config,
     subsonic::{self, SubsonicResponseError},
 };
@@ -59,10 +59,30 @@ impl Playlist {
         format!("{}:{}", self.owner, self.kind)
     }
 
-    fn reorder(&mut self) -> &Self {
-        let mut rng = rand::rng();
-        self.tracks.shuffle(&mut rng);
-        self
+    fn reorder(&mut self, am: &audiomuse::Client) -> Result<&Self, Error> {
+        let body = SmartFadeReqBody {
+            item_ids: self.tracks.clone(),
+        };
+
+        match am.smart_fade(&body) {
+            Ok(response) => {
+                self.tracks = response
+                    .results
+                    .into_iter()
+                    .map(|item| item.item_id)
+                    .collect();
+            }
+            Err(err) => {
+                warn!(
+                    "Failed to use smart fade: {}. Falling back to shuffle mode",
+                    err
+                );
+                let mut rng = rand::rng();
+                self.tracks.shuffle(&mut rng);
+            }
+        }
+
+        Ok(self)
     }
 
     fn save(&self) -> Result<(), Error> {
@@ -214,7 +234,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
         .collect();
 
     Playlist::new(PlaylistKind::MyVibe, user.to_owned(), top_songs)
-        .reorder()
+        .reorder(&am_client)?
         .save()
 }
 
@@ -292,7 +312,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
             user.to_owned(),
             tracks,
         )
-        .reorder()
+        .reorder(&am_client)?
         .save()?;
     }
 
