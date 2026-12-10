@@ -69,19 +69,21 @@ impl Playlist {
         let cache_key = &self.get_cache_key();
         let title = &self.kind.to_string();
 
-        let maybe_id = kvstore::get(cache_key)?.and_then(|bytes| String::from_utf8(bytes).ok());
+        let maybe_id = kvstore::get(cache_key)
+            .inspect_err(|err| warn!("{}", err))
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
         let is_cached = maybe_id.is_some();
 
         let response = subsonic::create_playlist(&self.owner, title, &self.tracks, maybe_id);
         match response {
             Ok(data) => {
-                if !is_cached {
-                    kvstore::set(
-                        cache_key,
-                        data.response.payload.playlist.id.clone().into_bytes(),
-                    )?;
+                if is_cached {
+                    Ok(())
+                } else {
+                    kvstore::set(cache_key, data.response.payload.playlist.id.into_bytes())
                 }
-                Ok(())
             }
             Err(err) => {
                 let err = err.downcast::<SubsonicResponseError>()?;
@@ -90,11 +92,7 @@ impl Playlist {
                 }
                 let data =
                     subsonic::create_playlist(&self.owner, title, &self.tracks, None::<&str>)?;
-                kvstore::set(
-                    cache_key,
-                    data.response.payload.playlist.id.clone().into_bytes(),
-                )?;
-                Ok(())
+                kvstore::set(cache_key, data.response.payload.playlist.id.into_bytes())
             }
         }
     }
@@ -217,9 +215,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
 
     Playlist::new(PlaylistKind::MyVibe, user.to_owned(), top_songs)
         .reorder()
-        .save()?;
-
-    Ok(())
+        .save()
 }
 
 pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
