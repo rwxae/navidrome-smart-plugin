@@ -203,25 +203,35 @@ pub fn calc_listening_weights(
     Some(weights)
 }
 
-fn normalize_rating(rating: i32) -> Option<f64> {
-    if rating == 0 {
-        None
-    } else {
-        Some((rating.clamp(1, 5) as f64 - 1.0) / 4.0)
+fn normalize_rating(rating: f64) -> Option<f64> {
+    match rating {
+        1.0..=5.0 => Some((rating - 1.0) / 4.0),
+        _ => None,
     }
 }
 
-fn calc_song_weight(wr: f64, track: &Track) -> f64 {
-    let f = if track.starred { 1.0 } else { 0.0 };
-    let mut total = 0.65;
-    let mut weight = 0.5 * wr + 0.15 * f;
+fn calc_song_weight(l: f64, track: &Track) -> f64 {
+    let listening_weight = 0.45;
+    let rating_weight = 0.35;
+    let favorite_weight = 0.15;
+    let avg_rating_weight = 0.05;
 
-    if let Some(rating) = normalize_rating(track.rating) {
-        weight += 0.35 * rating;
-        total += 0.35;
+    let mut total_weight = listening_weight + favorite_weight;
+
+    let f = if track.starred { 1.0 } else { 0.0 };
+    let mut weight = listening_weight * l + favorite_weight * f;
+
+    if let Some(rating) = normalize_rating(track.rating as f64) {
+        weight += rating_weight * rating;
+        total_weight += rating_weight;
     }
 
-    weight / total
+    if let Some(rating) = normalize_rating(track.average_rating) {
+        weight += avg_rating_weight * rating;
+        total_weight += avg_rating_weight;
+    }
+
+    weight / total_weight
 }
 
 pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
