@@ -16,7 +16,9 @@ use nd_pdk::{
 use rand::seq::SliceRandom;
 
 use crate::{
-    analysis::{build_user_profile, calc_listening_weights, cluster_songs, rank_candidate},
+    analysis::{
+        build_user_profile, calc_listening_weights, calc_song_weight, cluster_songs, rank_candidate,
+    },
     audiomuse::{self, AlchemyReqBody, AlchemyReqItem, SmartFadeReqBody},
     config::Config,
     subsonic::{self, SubsonicResponseError},
@@ -164,6 +166,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
     let tracks: HashMap<String, Track> = unique_song_ids
         .iter()
         .filter_map(|id| find_song(id, user).map(|track| (id.to_owned(), track)))
+        .filter(|(_, track)| config.filters.matches(track))
         .collect();
 
     let embeddings: HashMap<String, Vec<f64>> = unique_song_ids
@@ -242,27 +245,34 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
     let config = Config::get()?;
     let am_client = audiomuse::Client::new(config.audiomuse_url, config.audiomuse_token);
 
-    let Some(latest_scrobble) = scrobbleretriever::get_last_timestamp(user)? else {
-        return Err(anyhow!("user {} has no scrobbles", user));
-    };
-    let six_months_ago = latest_scrobble - 60 * 60 * 24 * 180;
+    let now = scrobbleretriever::get_last_timestamp(user)?
+        .ok_or_else(|| anyhow!("user {} has no scrobbles", user))?;
+    let six_months_ago = now - 60 * 60 * 24 * 180;
     let scrobbles = get_scrobbles(user, Some(six_months_ago))?;
 
-    let profile = calc_listening_weights(&scrobbles, 45.0)
+    let listening_weights = calc_listening_weights(&scrobbles, 45.0)
         .ok_or_else(|| anyhow!("Failed to calculate listing weights for {}", user))?;
 
-    let mut listened_songs = profile.iter().collect::<Vec<_>>();
-    listened_songs.sort_by(|a, b| b.1.total_cmp(a.1));
-    let (best_songs, best_songs_embeddings): (Vec<_>, Vec<_>) = listened_songs
+    let tracks: HashMap<_, _> = listening_weights
+        .keys()
+        .filter_map(|id| find_song(id, user).map(|track| (id.to_owned(), track)))
+        .filter(|(_, track)| config.filters.matches(track))
+        .collect();
+
+    let mut scored_tracks: Vec<_> = tracks
+        .iter()
+        .filter_map(|(id, track)| listening_weights.get(id).map(|&w| (id, track, w)))
+        .map(|(id, track, l)| (id.to_owned(), calc_song_weight(l, track, now)))
+        .collect();
+    scored_tracks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let (best_songs, best_songs_embeddings): (Vec<_>, Vec<_>) = scored_tracks
         .into_iter()
-        .filter_map(|(id, _)| find_song(id, user))
-        .filter(|track| config.filters.matches(track))
-        .filter_map(|track| {
+        .filter_map(|(id, _)| {
             am_client
-                .get_embedding_cached(&track.id)
+                .get_embedding_cached(&id)
                 .inspect_err(|err| warn!("Failed to fetch song embedding: {}", err))
                 .ok()
-                .map(|embedding| (track.id, embedding))
+                .map(|embedding| (id, embedding))
         })
         .take(500)
         .unzip();
@@ -278,7 +288,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
     let playlist_size: usize = 50;
 
     for (cluster, mut songs) in songs_by_cluster {
-        songs.sort_by(|a, b| profile[b].total_cmp(&profile[a]));
+        songs.sort_by(|a, b| listening_weights[b].total_cmp(&listening_weights[a]));
         let familiar_songs: Vec<_> = songs.into_iter().take(familiar_count).collect();
 
         let items = familiar_songs

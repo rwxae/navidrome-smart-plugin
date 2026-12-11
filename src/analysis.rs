@@ -213,7 +213,7 @@ fn normalize_rating(rating: f64) -> Option<f64> {
     }
 }
 
-fn calc_song_weight(l: f64, track: &Track, now: i64) -> f64 {
+pub fn calc_song_weight(l: f64, track: &Track, now: i64) -> f64 {
     let listening_weight = 0.45;
     let rating_weight = 0.35;
     let favorite_weight = 0.15;
