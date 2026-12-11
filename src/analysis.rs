@@ -13,6 +13,9 @@ use ndarray::Array1;
 
 use crate::audiomuse::{self, CentroidMetadata, SongScore, SongScoreMood};
 
+const RECENT_PLAY_WINDOW: f64 = 3.0 * 24.0 * 60.0 * 60.0;
+const RECENT_PLAY_PENALTY: f64 = 0.2;
+
 pub fn guess_mood(
     scrobbles: &[ScrobbleRef],
     am_client: &audiomuse::Client,
@@ -210,7 +213,7 @@ fn normalize_rating(rating: f64) -> Option<f64> {
     }
 }
 
-fn calc_song_weight(l: f64, track: &Track) -> f64 {
+fn calc_song_weight(l: f64, track: &Track, now: i64) -> f64 {
     let listening_weight = 0.45;
     let rating_weight = 0.35;
     let favorite_weight = 0.15;
@@ -231,7 +234,16 @@ fn calc_song_weight(l: f64, track: &Track) -> f64 {
         total_weight += avg_rating_weight;
     }
 
-    weight / total_weight
+    let result = weight / total_weight;
+
+    let recent_penalty = track
+        .play_date
+        .map(|played_at| (now - played_at).max(0) as f64)
+        .filter(|&age| age < RECENT_PLAY_WINDOW)
+        .map(|age| 1.0 - RECENT_PLAY_PENALTY * (1.0 - age / RECENT_PLAY_WINDOW))
+        .unwrap_or(1.0);
+
+    result * recent_penalty
 }
 
 pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
@@ -261,6 +273,7 @@ pub fn build_user_profile(
     embeddings: &HashMap<String, Vec<f64>>,
 ) -> Option<(Vec<f64>, HashMap<String, f64>)> {
     let listening_weights = calc_listening_weights(scrobbles, 60.0)?;
+    let now = scrobbles.first()?.submission_time;
 
     let mut song_weights: HashMap<String, f64> = HashMap::new();
 
@@ -276,7 +289,7 @@ pub fn build_user_profile(
             continue;
         };
 
-        let weight = calc_song_weight(wr, track);
+        let weight = calc_song_weight(wr, track, now);
         song_weights.insert(song_id.clone(), weight);
 
         total_weight += weight;
