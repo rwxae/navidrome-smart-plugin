@@ -248,7 +248,8 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
     let six_months_ago = latest_scrobble - 60 * 60 * 24 * 180;
     let scrobbles = get_scrobbles(user, Some(six_months_ago))?;
 
-    let profile = calc_listening_weights(&scrobbles, 45.0);
+    let profile = calc_listening_weights(&scrobbles, 45.0)
+        .ok_or_else(|| anyhow!("Failed to calculate listing weights for {}", user))?;
 
     let mut listened_songs = profile.iter().collect::<Vec<_>>();
     listened_songs.sort_by(|a, b| b.1.total_cmp(a.1));

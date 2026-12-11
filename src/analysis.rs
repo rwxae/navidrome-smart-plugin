@@ -172,46 +172,56 @@ pub fn cluster_songs(songs: &[Vec<f64>]) -> Result<Vec<usize>, Error> {
 pub fn calc_listening_weights(
     scrobbles: &[ScrobbleRef],
     half_life_days: f64,
-) -> HashMap<String, f64> {
+) -> Option<HashMap<String, f64>> {
     let decay_rate = LN_2 / half_life_days;
+    let now = scrobbles.first()?.submission_time as f64;
 
     let mut weights: HashMap<String, f64> = HashMap::new();
 
-    let Some(latest_scrobble) = scrobbles.first() else {
-        return weights;
-    };
-
-    let now_total_seconds = latest_scrobble.submission_time as f64 + 60.0 * 60.0;
-
     for scrobble in scrobbles {
-        let age = (now_total_seconds - scrobble.submission_time as f64) / 60.0 / 60.0 / 24.0;
+        let age = (now - scrobble.submission_time as f64) / 60.0 / 60.0 / 24.0;
         let weight = (-decay_rate * age).exp();
         *weights
             .entry(scrobble.media_file_id.to_owned())
             .or_insert(0.0) += weight;
     }
 
-    weights
+    for weight in weights.values_mut() {
+        *weight = weight.ln_1p();
+    }
+
+    let max_weight = weights.values().copied().reduce(f64::max)?;
+
+    if !max_weight.is_normal() {
+        return None;
+    }
+
+    for weight in weights.values_mut() {
+        *weight /= max_weight;
+    }
+
+    Some(weights)
 }
 
-fn normalize_rating(rating: i32) -> f64 {
+fn normalize_rating(rating: i32) -> Option<f64> {
     if rating == 0 {
-        0.0
+        None
     } else {
-        (rating as f64 - 3.0) / 2.0
+        Some((rating.clamp(1, 5) as f64 - 1.0) / 4.0)
     }
 }
 
-fn calc_profile_weight(sum_wr: f64, track: &Track) -> f64 {
-    let r = normalize_rating(track.rating);
+fn calc_song_weight(wr: f64, track: &Track) -> f64 {
     let f = if track.starred { 1.0 } else { 0.0 };
-    0.5 * sum_wr + 0.3 * r + 0.2 * f
-}
+    let mut total = 0.65;
+    let mut weight = 0.5 * wr + 0.15 * f;
 
-fn calc_song_score(sum_wr: f64, track: &Track) -> f64 {
-    let r = normalize_rating(track.rating);
-    let f = if track.starred { 1.0 } else { 0.0 };
-    0.1 * sum_wr.ln_1p() + 0.3 * r + 0.2 * f
+    if let Some(rating) = normalize_rating(track.rating) {
+        weight += 0.35 * rating;
+        total += 0.35;
+    }
+
+    weight / total
 }
 
 pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
@@ -240,15 +250,15 @@ pub fn build_user_profile(
     tracks: &HashMap<String, Track>,
     embeddings: &HashMap<String, Vec<f64>>,
 ) -> Option<(Vec<f64>, HashMap<String, f64>)> {
-    let song_weights = calc_listening_weights(scrobbles, 60.0);
+    let listening_weights = calc_listening_weights(scrobbles, 60.0)?;
 
-    let mut song_scores: HashMap<String, f64> = HashMap::new();
+    let mut song_weights: HashMap<String, f64> = HashMap::new();
 
     let size = embeddings.values().next().map(|v| v.len()).unwrap();
     let mut avg_embedding: Vec<f64> = vec![0.0; size];
     let mut total_weight = 0.0;
 
-    for (song_id, &sum_wr) in &song_weights {
+    for (song_id, &wr) in &listening_weights {
         let Some(track) = tracks.get(song_id) else {
             continue;
         };
@@ -256,14 +266,13 @@ pub fn build_user_profile(
             continue;
         };
 
-        let score = calc_song_score(sum_wr, track);
-        song_scores.insert(song_id.clone(), score);
+        let weight = calc_song_weight(wr, track);
+        song_weights.insert(song_id.clone(), weight);
 
-        let w = calc_profile_weight(sum_wr, track);
-        total_weight += w;
+        total_weight += weight;
 
         for (i, &val) in embedding.iter().enumerate() {
-            avg_embedding[i] += w * val;
+            avg_embedding[i] += weight * val;
         }
     }
 
@@ -275,5 +284,5 @@ pub fn build_user_profile(
         *val /= total_weight;
     }
 
-    Some((avg_embedding, song_scores))
+    Some((avg_embedding, song_weights))
 }
