@@ -14,7 +14,7 @@ use ndarray::Array1;
 use crate::audiomuse::{self, CentroidMetadata, SongScore, SongScoreMood};
 
 const RECENT_PLAY_WINDOW: f64 = 3.0 * 24.0 * 60.0 * 60.0;
-const RECENT_PLAY_PENALTY: f64 = 0.2;
+const RECENT_PLAY_PENALTY: f64 = 0.15;
 
 pub fn guess_mood(
     scrobbles: &[ScrobbleRef],
@@ -214,8 +214,8 @@ fn normalize_rating(rating: f64) -> Option<f64> {
 }
 
 pub fn calc_song_weight(l: f64, track: &Track, now: i64) -> f64 {
-    let listening_weight = 0.45;
-    let rating_weight = 0.35;
+    let listening_weight = 0.55;
+    let rating_weight = 0.25;
     let favorite_weight = 0.15;
     let avg_rating_weight = 0.05;
 
