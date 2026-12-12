@@ -262,30 +262,18 @@ pub fn rank_candidate(profile: &[f64], embedding: &[f64], score: f64) -> f64 {
     SIMILARITY_WEIGHT * similarity + SONG_WEIGHT * score
 }
 
-pub fn build_user_profile(
-    scrobbles: &[ScrobbleRef],
-    tracks: &HashMap<String, Track>,
+pub fn calc_centroid(
     embeddings: &HashMap<String, Vec<f64>>,
-) -> Option<(Vec<f64>, HashMap<String, f64>)> {
-    let listening_weights = calc_listening_weights(scrobbles, 60.0)?;
-    let now = scrobbles.first()?.submission_time;
-
-    let mut song_weights: HashMap<String, f64> = HashMap::new();
-
-    let size = embeddings.values().next().map(|v| v.len()).unwrap();
+    weights: &HashMap<String, f64>,
+) -> Option<Vec<f64>> {
+    let size = embeddings.values().next().map(|v| v.len())?;
     let mut avg_embedding: Vec<f64> = vec![0.0; size];
     let mut total_weight = 0.0;
 
-    for (song_id, &wr) in &listening_weights {
-        let Some(track) = tracks.get(song_id) else {
+    for (id, embedding) in embeddings {
+        let Some(weight) = weights.get(id) else {
             continue;
         };
-        let Some(embedding) = embeddings.get(song_id) else {
-            continue;
-        };
-
-        let weight = calc_song_weight(wr, track, now);
-        song_weights.insert(song_id.clone(), weight);
 
         total_weight += weight;
 
@@ -302,5 +290,5 @@ pub fn build_user_profile(
         *val /= total_weight;
     }
 
-    Some((avg_embedding, song_weights))
+    Some(avg_embedding)
 }
