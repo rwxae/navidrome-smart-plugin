@@ -11,10 +11,10 @@ use linfa_clustering::KMeans;
 use nd_pdk::{host::scrobbleretriever::ScrobbleRef, types::Track};
 use ndarray::Array1;
 
-use crate::audiomuse::{self, CentroidMetadata, SongScore, SongScoreMood};
-
-const RECENT_PLAY_WINDOW: f64 = 3.0 * 24.0 * 60.0 * 60.0;
-const RECENT_PLAY_PENALTY: f64 = 0.15;
+use crate::{
+    audiomuse::{self, CentroidMetadata, SongScore, SongScoreMood},
+    consts::*,
+};
 
 pub fn guess_mood(
     scrobbles: &[ScrobbleRef],
@@ -214,24 +214,19 @@ fn normalize_rating(rating: f64) -> Option<f64> {
 }
 
 pub fn calc_song_weight(l: f64, track: &Track, now: i64) -> f64 {
-    let listening_weight = 0.55;
-    let rating_weight = 0.25;
-    let favorite_weight = 0.15;
-    let avg_rating_weight = 0.05;
-
-    let mut total_weight = listening_weight + favorite_weight;
+    let mut total_weight = LISTENING_WEIGHT + FAVORITE_WEIGHT;
 
     let f = if track.starred { 1.0 } else { 0.0 };
-    let mut weight = listening_weight * l + favorite_weight * f;
+    let mut weight = LISTENING_WEIGHT * l + FAVORITE_WEIGHT * f;
 
     if let Some(rating) = normalize_rating(track.rating as f64) {
-        weight += rating_weight * rating;
-        total_weight += rating_weight;
+        weight += RATING_WEIGHT * rating;
+        total_weight += RATING_WEIGHT;
     }
 
     if let Some(rating) = normalize_rating(track.average_rating) {
-        weight += avg_rating_weight * rating;
-        total_weight += avg_rating_weight;
+        weight += AVG_RATING_WEIGHT * rating;
+        total_weight += AVG_RATING_WEIGHT;
     }
 
     let result = weight / total_weight;
@@ -264,7 +259,7 @@ pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
 
 pub fn rank_candidate(profile: &[f64], embedding: &[f64], score: f64) -> f64 {
     let similarity = cosine_similarity(profile, embedding);
-    0.65 * similarity + 0.35 * score
+    SIMILARITY_WEIGHT * similarity + SONG_WEIGHT * score
 }
 
 pub fn build_user_profile(

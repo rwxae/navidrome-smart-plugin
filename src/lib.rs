@@ -1,6 +1,7 @@
 mod analysis;
 mod audiomuse;
 mod config;
+mod consts;
 mod playlist;
 mod subsonic;
 mod task;
@@ -12,9 +13,7 @@ use nd_pdk::{
     scheduler::{CallbackProvider, SchedulerCallbackRequest},
     taskworker::TaskExecuteProvider,
 };
-use task::create_queue;
-
-use crate::task::{Task, TaskKind, clear_queue, match_queue};
+use task::{Task, TaskKind, clear_queue, create_queue, match_queue};
 
 const SCHEDULE_DAILY_ID: &str = "daily";
 

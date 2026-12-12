@@ -21,10 +21,10 @@ use crate::{
     },
     audiomuse::{self, AlchemyReqBody, AlchemyReqItem, SmartFadeReqBody},
     config::Config,
+    consts::*,
     subsonic::{self, SubsonicResponseError},
 };
 
-const PLAYLIST_MAX_SIZE: u32 = 100;
 const ALCHEMY_SUBTRACT_DISTANCE: f32 = 0.2;
 const ALCHEMY_TEMPERATURE: f32 = 0.2;
 
@@ -202,7 +202,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
 
     let alchemy_body = AlchemyReqBody {
         items,
-        n: 500,
+        n: MY_VIBE_SIZE as u32 * 5,
         subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
         temperature: 0.4,
     };
@@ -233,7 +233,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
     let top_songs: Vec<String> = candidates
         .into_iter()
         .map(|(id, _)| id)
-        .take(PLAYLIST_MAX_SIZE as usize)
+        .take(MY_VIBE_SIZE)
         .collect();
 
     Playlist::new(PlaylistKind::MyVibe, user.to_owned(), top_songs)
@@ -284,12 +284,9 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
         songs_by_cluster.entry(cluster).or_default().push(id);
     }
 
-    let familiar_count: usize = 30;
-    let playlist_size: usize = 50;
-
     for (cluster, mut songs) in songs_by_cluster {
         songs.sort_by(|a, b| listening_weights[b].total_cmp(&listening_weights[a]));
-        let familiar_songs: Vec<_> = songs.into_iter().take(familiar_count).collect();
+        let familiar_songs: Vec<_> = songs.into_iter().take(DAILY_MIX_FAMILIAR_COUNT).collect();
 
         let items = familiar_songs
             .iter()
@@ -302,7 +299,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
 
         let alchemy_body = AlchemyReqBody {
             items,
-            n: playlist_size as u32, // Grab a little more so we can skip filtered songs
+            n: DAILY_MIX_SIMILAR_COUNT as u32, // Grab a little more so we can skip filtered songs
             subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
             temperature: ALCHEMY_TEMPERATURE,
         };
@@ -313,7 +310,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
             .into_iter()
             .filter_map(|item| find_song(&item.item_id, user))
             .filter(|track| config.filters.matches(track))
-            .take(playlist_size - familiar_songs.len())
+            .take(DAILY_MIX_SIZE - familiar_songs.len())
             .map(|track| track.id);
 
         let tracks: Vec<_> = familiar_songs.into_iter().chain(similar_songs).collect();
