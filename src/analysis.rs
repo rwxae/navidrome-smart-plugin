@@ -145,7 +145,7 @@ fn get_best_cluster(clusters: &[CentroidMetadata], genres: &HashMap<String, f64>
         .expect("At least one cluster for the given mood")
 }
 
-pub fn cluster_songs(songs: &[Vec<f64>]) -> Result<Vec<usize>, Error> {
+pub fn cluster_songs<S: AsRef<[f64]>>(songs: &[S]) -> Result<Vec<usize>, Error> {
     if songs.is_empty() {
         return Err(Error::msg(
             "Failed to perform clustering: empty list of songs",
@@ -153,10 +153,10 @@ pub fn cluster_songs(songs: &[Vec<f64>]) -> Result<Vec<usize>, Error> {
     }
 
     let n = songs.len();
-    let n_features = songs[0].len();
+    let n_features = songs[0].as_ref().len();
     let flat: Vec<f64> = songs
         .iter()
-        .flat_map(|embedding| embedding.iter().copied())
+        .flat_map(|embedding| embedding.as_ref().iter().copied())
         .collect();
 
     let xs = ndarray::Array2::from_shape_vec((n, n_features), flat)?;

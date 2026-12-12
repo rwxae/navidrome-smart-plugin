@@ -10,7 +10,6 @@ pub const RECENT_PLAY_WINDOW: f64 = 3.0 * 24.0 * 60.0 * 60.0;
 pub const RECENT_PLAY_PENALTY: f64 = 0.15;
 
 pub const DAILY_MIX_FAMILIAR_COUNT: usize = 35;
-pub const DAILY_MIX_SIMILAR_COUNT: usize = 15;
-pub const DAILY_MIX_SIZE: usize = DAILY_MIX_FAMILIAR_COUNT + DAILY_MIX_SIMILAR_COUNT;
+pub const DAILY_MIX_SIZE: usize = 50;
 
 pub const MY_VIBE_SIZE: usize = 100;

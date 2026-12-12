@@ -255,43 +255,52 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
 
     let tracks: HashMap<_, _> = listening_weights
         .keys()
-        .filter_map(|id| find_song(id, user).map(|track| (id.to_owned(), track)))
+        .filter_map(|id| find_song(id, user).map(|track| (id, track)))
         .filter(|(_, track)| config.filters.matches(track))
         .collect();
 
-    let mut scored_tracks: Vec<_> = tracks
+    let scores: HashMap<_, _> = tracks
         .iter()
-        .filter_map(|(id, track)| listening_weights.get(id).map(|&w| (id, track, w)))
-        .map(|(id, track, l)| (id.to_owned(), calc_song_weight(l, track, now)))
+        .map(|(&id, track)| (id, calc_song_weight(listening_weights[id], track, now)))
         .collect();
-    scored_tracks.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let (best_songs, best_songs_embeddings): (Vec<_>, Vec<_>) = scored_tracks
+
+    let mut best_tracks: Vec<_> = scores.iter().collect();
+    best_tracks.sort_by(|a, b| b.1.total_cmp(a.1));
+
+    let embeddings: HashMap<_, _> = best_tracks
         .into_iter()
-        .filter_map(|(id, _)| {
+        .filter_map(|(&id, _)| {
             am_client
-                .get_embedding_cached(&id)
+                .get_embedding_cached(id)
                 .inspect_err(|err| warn!("Failed to fetch song embedding: {}", err))
                 .ok()
                 .map(|embedding| (id, embedding))
         })
         .take(500)
-        .unzip();
+        .collect();
 
-    let clusters = cluster_songs(&best_songs_embeddings)?;
+    let (best_tracks, best_tracks_embeddings): (Vec<_>, Vec<_>) =
+        embeddings.iter().map(|(&k, v)| (k, v)).unzip();
 
-    let mut songs_by_cluster: HashMap<usize, Vec<String>> = std::collections::HashMap::new();
-    for (id, cluster) in best_songs.into_iter().zip(clusters) {
+    let clusters = cluster_songs(&best_tracks_embeddings)?;
+
+    let mut songs_by_cluster: HashMap<usize, Vec<&String>> = HashMap::new();
+    for (id, cluster) in best_tracks.into_iter().zip(clusters) {
         songs_by_cluster.entry(cluster).or_default().push(id);
     }
 
     for (cluster, mut songs) in songs_by_cluster {
-        songs.sort_by(|a, b| listening_weights[b].total_cmp(&listening_weights[a]));
-        let familiar_songs: Vec<_> = songs.into_iter().take(DAILY_MIX_FAMILIAR_COUNT).collect();
+        songs.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
+        let familiar_songs: Vec<_> = songs
+            .into_iter()
+            .take(DAILY_MIX_FAMILIAR_COUNT)
+            .cloned()
+            .collect();
 
         let items = familiar_songs
             .iter()
             .map(|id| AlchemyReqItem {
-                id: id.clone(),
+                id: id.to_owned(),
                 op: "ADD".into(),
                 r#type: "song".into(),
             })
@@ -299,7 +308,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
 
         let alchemy_body = AlchemyReqBody {
             items,
-            n: DAILY_MIX_SIMILAR_COUNT as u32, // Grab a little more so we can skip filtered songs
+            n: (DAILY_MIX_SIZE - familiar_songs.len()) as u32 * 5,
             subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
             temperature: ALCHEMY_TEMPERATURE,
         };
