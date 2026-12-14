@@ -11,5 +11,7 @@ pub const RECENT_PLAY_PENALTY: f64 = 0.15;
 
 pub const DAILY_MIX_FAMILIAR_COUNT: usize = 35;
 pub const DAILY_MIX_SIZE: usize = 50;
+pub const DAILY_MIX_RECENCY_HALF_LIFE_DAYS: f64 = 45.0;
 
 pub const MY_VIBE_SIZE: usize = 100;
+pub const MY_VIBE_RECENCY_HALF_LIFE_DAYS: f64 = 60.0;

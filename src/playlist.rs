@@ -158,7 +158,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
         .map(|scrobble| scrobble.submission_time)
         .ok_or_else(|| anyhow!("user {} has no scrobbles", user))?;
 
-    let listening_weights = calc_listening_weights(&scrobbles, 60.0)
+    let listening_weights = calc_listening_weights(&scrobbles, MY_VIBE_RECENCY_HALF_LIFE_DAYS)
         .ok_or_else(|| anyhow!("Failed to calculate listing weights for {}", user))?;
 
     let tracks: HashMap<_, _> = listening_weights
@@ -258,7 +258,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
     let six_months_ago = now - 60 * 60 * 24 * 180;
     let scrobbles = get_scrobbles(user, Some(six_months_ago))?;
 
-    let listening_weights = calc_listening_weights(&scrobbles, 45.0)
+    let listening_weights = calc_listening_weights(&scrobbles, DAILY_MIX_RECENCY_HALF_LIFE_DAYS)
         .ok_or_else(|| anyhow!("Failed to calculate listing weights for {}", user))?;
 
     let tracks: HashMap<_, _> = listening_weights
