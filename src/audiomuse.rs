@@ -114,6 +114,25 @@ pub struct SmartFadeResponse {
     pub results: Vec<SmartFadeResponseItem>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SyncResponse {
+    pub has_more: bool,
+    pub next_page: Option<u32>,
+    pub provider_type: String,
+    pub total_tracks: u32,
+    pub tracks: Vec<SyncResponseTrack>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SyncResponseTrack {
+    pub id: String,
+    pub energy: f32,
+    pub mood_vector: String,
+    pub other_features: String,
+    pub embedding: String,
+    pub fp: String,
+}
+
 impl Client {
     pub fn new(api_base: String, access_token: Option<String>) -> Self {
         Self {
@@ -174,6 +193,16 @@ impl Client {
 
     pub fn mood_centroids(&self) -> Result<MoodCentroidsResponse, Error> {
         let url = format!("{}/api/mood_centroids", self.api_base);
+        let res = self.send_http("GET", &url, Default::default())?;
+        Self::parse_response(res)
+    }
+
+    pub fn sync(&self, page: u32) -> Result<SyncResponse, Error> {
+        let url = format!(
+            "{}/api/sync?page={}",
+            self.api_base,
+            encode(&page.to_string())
+        );
         let res = self.send_http("GET", &url, Default::default())?;
         Self::parse_response(res)
     }

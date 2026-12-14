@@ -4,6 +4,7 @@ mod config;
 mod consts;
 mod playlist;
 mod subsonic;
+mod sync;
 mod task;
 
 use extism_pdk::{info, warn};
@@ -13,7 +14,7 @@ use nd_pdk::{
     scheduler::{CallbackProvider, SchedulerCallbackRequest},
     taskworker::TaskExecuteProvider,
 };
-use task::{Task, TaskKind, clear_queue, create_queue, match_queue};
+use task::{Task, clear_queue, create_queue, match_queue};
 
 const SCHEDULE_DAILY_ID: &str = "daily";
 
@@ -25,14 +26,18 @@ impl InitProvider for SmartPlugin {
         create_queue().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
         clear_queue().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
 
+        if let Err(err) = Task::AudioMuseSync.enqueue() {
+            warn!("Failed to enqueue the embedding sync task: {}", err);
+        }
+
         let users =
             users::get_users().map_err(|err| nd_pdk::lifecycle::Error::new(err.to_string()))?;
 
         for user in &users {
-            if let Err(err) = Task::new(&user.user_name, TaskKind::MyVibe).enqueue() {
+            if let Err(err) = Task::MyVibe(user.user_name.clone()).enqueue() {
                 warn!("Failed to enqueue a task: {}", err);
             }
-            if let Err(err) = Task::new(&user.user_name, TaskKind::DailyMix).enqueue() {
+            if let Err(err) = Task::DailyMix(user.user_name.clone()).enqueue() {
                 warn!("Failed to enqueue a task: {}", err);
             }
         }
@@ -51,11 +56,14 @@ impl CallbackProvider for SmartPlugin {
 
         match req.payload.as_str() {
             SCHEDULE_DAILY_ID => {
+                if let Err(err) = Task::AudioMuseSync.enqueue() {
+                    warn!("Failed to enqueue the embedding sync task: {}", err);
+                }
                 for user in &users {
-                    if let Err(err) = Task::new(&user.user_name, TaskKind::MyVibe).enqueue() {
+                    if let Err(err) = Task::MyVibe(user.user_name.clone()).enqueue() {
                         warn!("Failed to enqueue a task: {}", err);
                     }
-                    if let Err(err) = Task::new(&user.user_name, TaskKind::DailyMix).enqueue() {
+                    if let Err(err) = Task::DailyMix(user.user_name.clone()).enqueue() {
                         warn!("Failed to enqueue a task: {}", err);
                     }
                 }
@@ -82,7 +90,7 @@ impl TaskExecuteProvider for SmartPlugin {
             .map_err(|err| nd_pdk::taskworker::Error::new(err.to_string()))
             .and_then(|task| {
                 task.dispatch()
-                    .inspect(|_| info!("Finished a task {:?} for {}", task.kind, task.user))
+                    .inspect(|_| info!("Finished task {:?}", task))
                     .map_err(|err| nd_pdk::taskworker::Error::new(err.to_string()))
             })
             .map(|_| "".into())

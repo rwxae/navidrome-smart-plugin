@@ -2,7 +2,10 @@ use anyhow::Error;
 use nd_pdk::host::task::{self, QueueConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::playlist::{generate_daily_mixes, generate_my_vibe};
+use crate::{
+    playlist::{generate_daily_mixes, generate_my_vibe},
+    sync,
+};
 
 const QUEUE_NAME: &str = "main";
 
@@ -28,25 +31,13 @@ pub fn match_queue(candidate: &str) -> bool {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct Task {
-    pub user: String,
-    pub kind: TaskKind,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub enum TaskKind {
-    MyVibe,
-    DailyMix,
+pub enum Task {
+    MyVibe(String),
+    DailyMix(String),
+    AudioMuseSync,
 }
 
 impl Task {
-    pub fn new(user: &str, kind: TaskKind) -> Self {
-        Self {
-            user: user.to_owned(),
-            kind,
-        }
-    }
-
     pub fn enqueue(&self) -> Result<(), Error> {
         let payload = serde_json::to_vec(self)?;
         task::enqueue(QUEUE_NAME, payload)?;
@@ -54,9 +45,10 @@ impl Task {
     }
 
     pub fn dispatch(&self) -> Result<(), Error> {
-        match self.kind {
-            TaskKind::MyVibe => generate_my_vibe(&self.user),
-            TaskKind::DailyMix => generate_daily_mixes(&self.user),
+        match self {
+            Self::MyVibe(user) => generate_my_vibe(user),
+            Self::DailyMix(user) => generate_daily_mixes(user),
+            Self::AudioMuseSync => sync::execute(),
         }
     }
 }

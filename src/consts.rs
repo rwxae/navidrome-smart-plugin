@@ -15,3 +15,6 @@ pub const DAILY_MIX_RECENCY_HALF_LIFE_DAYS: f64 = 45.0;
 
 pub const MY_VIBE_SIZE: usize = 100;
 pub const MY_VIBE_RECENCY_HALF_LIFE_DAYS: f64 = 60.0;
+
+pub const SYNC_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
+pub const KV_SYNC_LAST_SUCCESS: &str = "sync:last_success";
