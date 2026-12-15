@@ -12,7 +12,7 @@ use nd_pdk::{host::scrobbleretriever::ScrobbleRef, types::Track};
 use ndarray::Array1;
 
 use crate::{
-    audiomuse::{self, CentroidMetadata, SongScore, SongScoreMood},
+    audiomuse::{self, MoodCentroid, SongScore, SongScoreMood},
     consts::*,
 };
 
@@ -43,16 +43,16 @@ pub fn guess_mood(
         .ok_or_else(|| anyhow!("Empty listening history"))?;
 
     let mut avg_mood = SongScoreMood::default();
-    let mut avg_genres: HashMap<String, f64> = HashMap::new();
+    let mut avg_genres: HashMap<String, f32> = HashMap::new();
     let mut total_recency_weight = 0.0;
 
     for (song_score, listened_at) in scrobbles {
         let hours_elapsed = latest_timestamp
             .duration_since(listened_at)
-            .map(|d| d.as_secs_f64() / 3600.0)
+            .map(|d| d.as_secs_f32() / 3600.0)
             .expect("Latest submission_time + 1 hour must exceed every scrobble submission_time");
 
-        let recency_weight = 2.0f64.powf(-hours_elapsed / 24.0);
+        let recency_weight = 2.0f32.powf(-hours_elapsed / 24.0);
         total_recency_weight += recency_weight;
 
         avg_mood += song_score.mood * recency_weight;
@@ -106,23 +106,23 @@ pub fn guess_mood(
     Ok(moods)
 }
 
-fn get_best_cluster(clusters: &[CentroidMetadata], genres: &HashMap<String, f64>) -> u32 {
+fn get_best_cluster(clusters: &[MoodCentroid], genres: &HashMap<String, f32>) -> u32 {
     let mut doc_freq: HashMap<String, usize> = HashMap::new();
     for cluster in clusters {
         for tag in &cluster.top_tags {
             *doc_freq.entry(tag.into()).or_insert(0) += 1;
         }
     }
-    let n_clusters = clusters.len() as f64;
-    let idf: HashMap<String, f64> = doc_freq
+    let n_clusters = clusters.len() as f32;
+    let idf: HashMap<String, f32> = doc_freq
         .into_iter()
         .map(|(tag, df)| {
-            let idf_value = ((n_clusters + 1.0) / (df as f64 + 1.0)).ln() + 1.0;
+            let idf_value = ((n_clusters + 1.0) / (df as f32 + 1.0)).ln() + 1.0;
             (tag, idf_value)
         })
         .collect();
 
-    let user_tf_idf: HashMap<String, f64> = genres
+    let user_tf_idf: HashMap<String, f32> = genres
         .iter()
         .map(|(genre, &tf)| {
             let idf_value = idf.get(genre).copied().unwrap_or(0.0);
@@ -133,7 +133,7 @@ fn get_best_cluster(clusters: &[CentroidMetadata], genres: &HashMap<String, f64>
     clusters
         .iter()
         .map(|cluster| {
-            let similarity: f64 = cluster
+            let similarity: f32 = cluster
                 .top_tags
                 .iter()
                 .map(|tag| user_tf_idf.get(tag).copied().unwrap_or(0.0))
@@ -145,16 +145,14 @@ fn get_best_cluster(clusters: &[CentroidMetadata], genres: &HashMap<String, f64>
         .expect("At least one cluster for the given mood")
 }
 
-pub fn cluster_songs<S: AsRef<[f64]>>(songs: &[S]) -> Result<Vec<usize>, Error> {
+pub fn cluster_songs<S: AsRef<[f32]>>(songs: &[S]) -> Result<Vec<usize>, Error> {
     if songs.is_empty() {
-        return Err(Error::msg(
-            "Failed to perform clustering: empty list of songs",
-        ));
+        return Err(anyhow!("Failed to perform clustering: empty list of songs"));
     }
 
     let n = songs.len();
     let n_features = songs[0].as_ref().len();
-    let flat: Vec<f64> = songs
+    let flat: Vec<f32> = songs
         .iter()
         .flat_map(|embedding| embedding.as_ref().iter().copied())
         .collect();
@@ -241,14 +239,14 @@ pub fn calc_song_weight(l: f64, track: &Track, now: i64) -> f64 {
     result * recent_penalty
 }
 
-pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;
     }
 
-    let dot_product: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
-    let norm_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
-    let norm_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let dot_product: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
 
     if norm_a == 0.0 || norm_b == 0.0 {
         return 0.0;
@@ -257,28 +255,28 @@ pub fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
     dot_product / (norm_a * norm_b)
 }
 
-pub fn rank_candidate(profile: &[f64], embedding: &[f64], score: f64) -> f64 {
-    let similarity = cosine_similarity(profile, embedding);
+pub fn rank_candidate(a: &[f32], b: &[f32], score: f64) -> f64 {
+    let similarity = cosine_similarity(a, b) as f64;
     SIMILARITY_WEIGHT * similarity + SONG_WEIGHT * score
 }
 
 pub fn calc_centroid(
-    embeddings: &HashMap<String, Vec<f64>>,
+    embeddings: &HashMap<String, Vec<f32>>,
     weights: &HashMap<String, f64>,
-) -> Option<Vec<f64>> {
+) -> Option<Vec<f32>> {
     let size = embeddings.values().next().map(|v| v.len())?;
     let mut avg_embedding: Vec<f64> = vec![0.0; size];
     let mut total_weight = 0.0;
 
     for (id, embedding) in embeddings {
-        let Some(weight) = weights.get(id) else {
+        let Some(weight) = weights.get(id).copied() else {
             continue;
         };
 
         total_weight += weight;
 
         for (i, &val) in embedding.iter().enumerate() {
-            avg_embedding[i] += weight * val;
+            avg_embedding[i] += weight * val as f64;
         }
     }
 
@@ -290,5 +288,5 @@ pub fn calc_centroid(
         *val /= total_weight;
     }
 
-    Some(avg_embedding)
+    Some(avg_embedding.into_iter().map(|i| i as f32).collect())
 }

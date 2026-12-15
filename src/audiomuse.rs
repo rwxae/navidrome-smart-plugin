@@ -69,30 +69,30 @@ pub struct ScoreDataResponse {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct CentroidMetadata {
+pub struct MoodCentroidsResponse {
+    pub aggressive: Vec<MoodCentroid>,
+    pub danceable: Vec<MoodCentroid>,
+    pub happy: Vec<MoodCentroid>,
+    pub party: Vec<MoodCentroid>,
+    pub relaxed: Vec<MoodCentroid>,
+    pub sad: Vec<MoodCentroid>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct MoodCentroid {
     pub cluster_id: u32,
     pub index: u32,
-    pub mood_score: f64,
+    pub mood_score: f32,
     pub n_songs: u32,
     pub top_tags: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct MoodCentroidsResponse {
-    pub aggressive: Vec<CentroidMetadata>,
-    pub danceable: Vec<CentroidMetadata>,
-    pub happy: Vec<CentroidMetadata>,
-    pub party: Vec<CentroidMetadata>,
-    pub relaxed: Vec<CentroidMetadata>,
-    pub sad: Vec<CentroidMetadata>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
 pub struct GetEmbeddingResponse {
-    pub embedding: Vec<f64>,
-    pub hyperbolic_radius: f64,
+    pub embedding: Vec<f32>,
+    pub hyperbolic_radius: f32,
     pub item_id: String,
-    pub poincare_embedding: Vec<f64>,
+    pub poincare_embedding: Vec<f32>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -101,17 +101,17 @@ pub struct SmartFadeReqBody {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub struct SmartFadeResponseItem {
-    pub duration_seconds: f64,
-    pub fade_in_seconds: f64,
-    pub fade_out_seconds: f64,
-    pub item_id: String,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
 pub struct SmartFadeResponse {
     pub count: usize,
     pub results: Vec<SmartFadeResponseItem>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SmartFadeResponseItem {
+    pub duration_seconds: f32,
+    pub fade_in_seconds: f32,
+    pub fade_out_seconds: f32,
+    pub item_id: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -213,14 +213,15 @@ impl Client {
         Self::parse_response(res)
     }
 
-    pub fn get_embedding_cached(&self, id: &str) -> Result<Vec<f64>, Error> {
+    // TODO: rewrite it.
+    pub fn get_embedding_cached(&self, id: &str) -> Result<Vec<f32>, Error> {
         let cache_key = format!("am:embedding:{id}");
 
         let maybe_cached = kvstore::get(&cache_key)
             .inspect_err(|err| warn!("{}", err))
             .ok()
             .flatten()
-            .and_then(|bytes| serde_json::from_slice::<Vec<f64>>(&bytes).ok());
+            .and_then(|bytes| serde_json::from_slice::<Vec<f32>>(&bytes).ok());
 
         if let Some(cached) = maybe_cached {
             return Ok(cached);
@@ -241,7 +242,7 @@ impl Client {
 #[derive(Debug)]
 pub struct SongScore {
     pub mood: SongScoreMood,
-    pub genres: HashMap<String, f64>,
+    pub genres: HashMap<String, f32>,
 }
 
 impl From<ScoreDataResponse> for SongScore {
@@ -251,7 +252,7 @@ impl From<ScoreDataResponse> for SongScore {
             .other_features
             .split(",")
             .filter_map(|entry| entry.split_once(":"))
-            .filter_map(|(k, v)| v.parse::<f64>().ok().map(|v| (k, v)))
+            .filter_map(|(k, v)| v.parse::<f32>().ok().map(|v| (k, v)))
             .for_each(|(k, v)| match k {
                 "aggressive" => mood.aggressive = v,
                 "danceable" => mood.danceable = v,
@@ -265,20 +266,21 @@ impl From<ScoreDataResponse> for SongScore {
             .mood_vector
             .split(",")
             .filter_map(|entry| entry.split_once(":"))
-            .filter_map(|(k, v)| v.parse::<f64>().ok().map(|v| (k.into(), v)))
+            .filter_map(|(k, v)| v.parse::<f32>().ok().map(|v| (k.into(), v)))
             .collect();
         Self { mood, genres }
     }
 }
 
+// TODO: maybe perform accumulation operations in f64?
 #[derive(Debug, Default)]
 pub struct SongScoreMood {
-    pub aggressive: f64,
-    pub danceable: f64,
-    pub happy: f64,
-    pub party: f64,
-    pub relaxed: f64,
-    pub sad: f64,
+    pub aggressive: f32,
+    pub danceable: f32,
+    pub happy: f32,
+    pub party: f32,
+    pub relaxed: f32,
+    pub sad: f32,
 }
 
 impl AddAssign for SongScoreMood {
@@ -292,8 +294,8 @@ impl AddAssign for SongScoreMood {
     }
 }
 
-impl DivAssign<f64> for SongScoreMood {
-    fn div_assign(&mut self, rhs: f64) {
+impl DivAssign<f32> for SongScoreMood {
+    fn div_assign(&mut self, rhs: f32) {
         self.aggressive /= rhs;
         self.danceable /= rhs;
         self.happy /= rhs;
@@ -303,10 +305,10 @@ impl DivAssign<f64> for SongScoreMood {
     }
 }
 
-impl Mul<f64> for SongScoreMood {
+impl Mul<f32> for SongScoreMood {
     type Output = Self;
 
-    fn mul(self, rhs: f64) -> Self::Output {
+    fn mul(self, rhs: f32) -> Self::Output {
         Self {
             aggressive: self.aggressive * rhs,
             danceable: self.danceable * rhs,
