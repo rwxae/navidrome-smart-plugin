@@ -22,9 +22,6 @@ use crate::{
     subsonic::{self, SubsonicResponseError},
 };
 
-const ALCHEMY_SUBTRACT_DISTANCE: f32 = 0.2;
-const ALCHEMY_TEMPERATURE: f32 = 0.2;
-
 enum PlaylistKind {
     MyVibe,
     DailyMix(u8),
@@ -212,7 +209,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
         items,
         n: MY_VIBE_SIZE as u32 * 5,
         subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
-        temperature: 0.4,
+        temperature: MY_VIBE_ALCHEMY_TEMPERATURE,
     };
 
     let mut candidates: Vec<_> = am_client
@@ -335,7 +332,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
             items,
             n: (DAILY_MIX_SIZE - songs.len()) as u32 * 5,
             subtract_distance: ALCHEMY_SUBTRACT_DISTANCE,
-            temperature: ALCHEMY_TEMPERATURE,
+            temperature: DAILY_MIX_ALCHEMY_TEMPERATURE,
         };
 
         let mut similar_songs: Vec<_> = am_client
