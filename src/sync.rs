@@ -1,11 +1,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Error;
-use extism_pdk::warn;
+use extism_pdk::{info, warn};
 use nd_pdk::host::kvstore;
 
 use crate::{
-    audiomuse,
+    audiomuse::{self, TrackPayload, set_track},
     config::Config,
     consts::{KV_SYNC_LAST_SUCCESS, SYNC_INTERVAL_SECS},
 };
@@ -33,12 +33,32 @@ pub fn execute() -> Result<(), Error> {
         audiomuse::Client::new(config.audiomuse_url.clone(), config.audiomuse_token.clone());
 
     let mut page = 1u32;
+    let mut success_total = 0u32;
 
     loop {
         let response = client.sync(page)?;
-        warn!("analyzing page {page}; tracks: {}", response.tracks.len());
-        // for _track in &response.tracks {
-        // }
+
+        let mut success_count = 0u32;
+
+        for track in response.tracks {
+            let id = track.id.clone();
+            let payload = match TrackPayload::try_from(track) {
+                Ok(v) => v,
+                Err(err) => {
+                    warn!("Failed to parse track payload: {}", err);
+                    continue;
+                }
+            };
+            if let Err(err) = set_track(&id, &payload) {
+                warn!("Failed to save track payload: {}", err);
+                continue;
+            };
+            success_count += 1;
+        }
+
+        success_total += success_count;
+        info!("Synced {}/{}", success_total, response.total_tracks);
+
         page = match response.next_page {
             Some(page) => page,
             None => break,

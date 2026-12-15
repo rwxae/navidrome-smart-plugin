@@ -13,6 +13,8 @@ use nd_pdk::host::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use urlencoding::encode;
 
+use crate::consts::KV_AUDIOMUSE_ITEM_PREFIX;
+
 pub struct Client {
     api_base: String,
     access_token: Option<String>,
@@ -214,29 +216,11 @@ impl Client {
         Self::parse_response(res)
     }
 
-    // TODO: rewrite it.
     pub fn get_embedding(&self, id: &str) -> Result<Vec<f32>, Error> {
-        let cache_key = format!("am:embedding:{id}");
-
-        let maybe_cached = kvstore::get(&cache_key)
-            .inspect_err(|err| warn!("{}", err))
-            .ok()
-            .flatten()
-            .and_then(|bytes| serde_json::from_slice::<Vec<f32>>(&bytes).ok());
-
-        if let Some(cached) = maybe_cached {
-            return Ok(cached);
+        if let Some(cached) = get_track(id)? {
+            return Ok(cached.embedding);
         }
-
-        let embedding = self.get_embedding_raw(id)?.embedding;
-
-        serde_json::to_vec(&embedding)
-            .map_err(Into::into)
-            .and_then(|bytes| kvstore::set(&cache_key, bytes))
-            .inspect_err(|err| warn!("{}", err))
-            .ok();
-
-        Ok(embedding)
+        self.get_embedding_raw(id).map(|v| v.embedding)
     }
 }
 
@@ -255,8 +239,8 @@ impl TryFrom<SyncResponseTrack> for TrackPayload {
     fn try_from(value: SyncResponseTrack) -> Result<Self, Self::Error> {
         let payload = Self {
             energy: value.energy,
-            mood: value.mood_vector.into(),
-            genres: value.other_features.into(),
+            mood: value.other_features.into(),
+            genres: value.mood_vector.into(),
             embedding: parse_embedding(&value.embedding)?,
             fp: value.fp,
         };
@@ -284,8 +268,8 @@ pub struct TrackScore {
 impl From<ScoreDataResponse> for TrackScore {
     fn from(value: ScoreDataResponse) -> Self {
         Self {
-            mood: value.mood_vector.into(),
-            genres: value.other_features.into(),
+            mood: value.other_features.into(),
+            genres: value.mood_vector.into(),
         }
     }
 }
@@ -371,4 +355,20 @@ impl From<String> for TrackGenres {
                 .collect(),
         )
     }
+}
+
+pub fn get_track_key(id: &str) -> String {
+    format!("{}{}", KV_AUDIOMUSE_ITEM_PREFIX, id)
+}
+
+pub fn get_track(id: &str) -> Result<Option<TrackPayload>, Error> {
+    let key = get_track_key(id);
+    kvstore::get(&key)?
+        .map(|bytes| postcard::from_bytes(&bytes).map_err(Into::into))
+        .transpose()
+}
+
+pub fn set_track(id: &str, track: &TrackPayload) -> Result<(), Error> {
+    let key = get_track_key(id);
+    kvstore::set(&key, postcard::to_allocvec(track)?)
 }
