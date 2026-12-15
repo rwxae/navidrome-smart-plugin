@@ -207,14 +207,14 @@ impl Client {
         Self::parse_response(res)
     }
 
-    pub fn get_embedding(&self, id: &str) -> Result<GetEmbeddingResponse, Error> {
+    fn get_embedding_raw(&self, id: &str) -> Result<GetEmbeddingResponse, Error> {
         let url = format!("{}/external/get_embedding?id={}", self.api_base, encode(id));
         let res = self.send_http("GET", &url, Default::default())?;
         Self::parse_response(res)
     }
 
     // TODO: rewrite it.
-    pub fn get_embedding_cached(&self, id: &str) -> Result<Vec<f32>, Error> {
+    pub fn get_embedding(&self, id: &str) -> Result<Vec<f32>, Error> {
         let cache_key = format!("am:embedding:{id}");
 
         let maybe_cached = kvstore::get(&cache_key)
@@ -227,7 +227,7 @@ impl Client {
             return Ok(cached);
         }
 
-        let embedding = self.get_embedding(id)?.embedding;
+        let embedding = self.get_embedding_raw(id)?.embedding;
 
         serde_json::to_vec(&embedding)
             .map_err(Into::into)
@@ -239,42 +239,49 @@ impl Client {
     }
 }
 
-#[derive(Debug)]
-pub struct SongScore {
-    pub mood: SongScoreMood,
-    pub genres: HashMap<String, f32>,
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TrackPayload {
+    pub energy: f32,
+    pub mood: TrackMood,
+    pub genres: TrackGenres,
+    pub embedding: Vec<f32>,
+    pub fp: String,
 }
 
-impl From<ScoreDataResponse> for SongScore {
+impl From<SyncResponseTrack> for TrackPayload {
+    fn from(value: SyncResponseTrack) -> Self {
+        Self {
+            energy: value.energy,
+            mood: value.mood_vector.into(),
+            genres: value.other_features.into(),
+            embedding: parse_embedding(&value.embedding),
+            fp: value.fp,
+        }
+    }
+}
+
+fn parse_embedding(raw: &str) -> Vec<f32> {
+    todo!()
+}
+
+#[derive(Debug)]
+pub struct TrackScore {
+    pub mood: TrackMood,
+    pub genres: TrackGenres,
+}
+
+impl From<ScoreDataResponse> for TrackScore {
     fn from(value: ScoreDataResponse) -> Self {
-        let mut mood = SongScoreMood::default();
-        value
-            .other_features
-            .split(",")
-            .filter_map(|entry| entry.split_once(":"))
-            .filter_map(|(k, v)| v.parse::<f32>().ok().map(|v| (k, v)))
-            .for_each(|(k, v)| match k {
-                "aggressive" => mood.aggressive = v,
-                "danceable" => mood.danceable = v,
-                "happy" => mood.happy = v,
-                "party" => mood.party = v,
-                "relaxed" => mood.relaxed = v,
-                "sad" => mood.sad = v,
-                _ => unreachable!("There are only 6 moods"),
-            });
-        let genres = value
-            .mood_vector
-            .split(",")
-            .filter_map(|entry| entry.split_once(":"))
-            .filter_map(|(k, v)| v.parse::<f32>().ok().map(|v| (k.into(), v)))
-            .collect();
-        Self { mood, genres }
+        Self {
+            mood: value.mood_vector.into(),
+            genres: value.other_features.into(),
+        }
     }
 }
 
 // TODO: maybe perform accumulation operations in f64?
-#[derive(Debug, Default)]
-pub struct SongScoreMood {
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct TrackMood {
     pub aggressive: f32,
     pub danceable: f32,
     pub happy: f32,
@@ -283,7 +290,27 @@ pub struct SongScoreMood {
     pub sad: f32,
 }
 
-impl AddAssign for SongScoreMood {
+impl From<String> for TrackMood {
+    fn from(value: String) -> Self {
+        let mut mood = Self::default();
+        value
+            .split(",")
+            .filter_map(|entry| entry.split_once(":"))
+            .filter_map(|(k, v)| Some((k, v.parse::<f32>().ok()?)))
+            .for_each(|(k, v)| match k {
+                "aggressive" => mood.aggressive = v,
+                "danceable" => mood.danceable = v,
+                "happy" => mood.happy = v,
+                "party" => mood.party = v,
+                "relaxed" => mood.relaxed = v,
+                "sad" => mood.sad = v,
+                _ => warn!("Unknown mood: '{}': {}", k, v),
+            });
+        mood
+    }
+}
+
+impl AddAssign for TrackMood {
     fn add_assign(&mut self, rhs: Self) {
         self.aggressive += rhs.aggressive;
         self.danceable += rhs.danceable;
@@ -294,7 +321,7 @@ impl AddAssign for SongScoreMood {
     }
 }
 
-impl DivAssign<f32> for SongScoreMood {
+impl DivAssign<f32> for TrackMood {
     fn div_assign(&mut self, rhs: f32) {
         self.aggressive /= rhs;
         self.danceable /= rhs;
@@ -305,7 +332,7 @@ impl DivAssign<f32> for SongScoreMood {
     }
 }
 
-impl Mul<f32> for SongScoreMood {
+impl Mul<f32> for TrackMood {
     type Output = Self;
 
     fn mul(self, rhs: f32) -> Self::Output {
@@ -317,5 +344,20 @@ impl Mul<f32> for SongScoreMood {
             relaxed: self.relaxed * rhs,
             sad: self.sad * rhs,
         }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct TrackGenres(pub HashMap<String, f32>);
+
+impl From<String> for TrackGenres {
+    fn from(value: String) -> Self {
+        Self(
+            value
+                .split(",")
+                .filter_map(|entry| entry.split_once(":"))
+                .filter_map(|(k, v)| Some((k.to_owned(), v.parse::<f32>().ok()?)))
+                .collect(),
+        )
     }
 }

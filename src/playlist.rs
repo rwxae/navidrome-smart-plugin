@@ -171,7 +171,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
         .keys()
         .filter_map(|id| {
             am_client
-                .get_embedding_cached(id)
+                .get_embedding(id)
                 .inspect_err(|err| warn!("{}", err))
                 .ok()
                 .map(|embedding| (id.to_owned(), embedding))
@@ -224,7 +224,7 @@ pub fn generate_my_vibe(user: &str) -> Result<(), Error> {
         .filter_map(|track| {
             if let Some(embedding) = embeddings.get(&track.id) {
                 Some((track.id, embedding.clone()))
-            } else if let Ok(embedding) = am_client.get_embedding_cached(&track.id) {
+            } else if let Ok(embedding) = am_client.get_embedding(&track.id) {
                 Some((track.id, embedding))
             } else {
                 warn!("Failed to fetch embedding for candidate {}", track.id);
@@ -284,7 +284,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
         .into_iter()
         .filter_map(|(id, _)| {
             am_client
-                .get_embedding_cached(id)
+                .get_embedding(id)
                 .inspect_err(|err| warn!("Failed to fetch song embedding: {}", err))
                 .ok()
                 .map(|embedding| (id.to_owned(), embedding))
@@ -348,7 +348,7 @@ pub fn generate_daily_mixes(user: &str) -> Result<(), Error> {
                 let embedding = embeddings
                     .get(&track.id)
                     .cloned()
-                    .or_else(|| am_client.get_embedding_cached(&track.id).ok())?;
+                    .or_else(|| am_client.get_embedding(&track.id).ok())?;
                 let score = scores.get(&track.id).copied().unwrap_or(0.0);
                 let rank = centroid
                     .as_ref()

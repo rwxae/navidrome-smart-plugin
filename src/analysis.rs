@@ -12,7 +12,7 @@ use nd_pdk::{host::scrobbleretriever::ScrobbleRef, types::Track};
 use ndarray::Array1;
 
 use crate::{
-    audiomuse::{self, MoodCentroid, SongScore, SongScoreMood},
+    audiomuse::{self, MoodCentroid, TrackGenres, TrackMood, TrackScore},
     consts::*,
 };
 
@@ -27,7 +27,7 @@ pub fn guess_mood(
                 .get_score(&scrobble.media_file_id)
                 .inspect_err(|err| warn!("{}", err))
                 .ok()
-                .map(SongScore::from)
+                .map(TrackScore::from)
                 .map(|score| {
                     (
                         score,
@@ -42,8 +42,8 @@ pub fn guess_mood(
         .map(|scrobble| scrobble.1 + Duration::from_hours(1))
         .ok_or_else(|| anyhow!("Empty listening history"))?;
 
-    let mut avg_mood = SongScoreMood::default();
-    let mut avg_genres: HashMap<String, f32> = HashMap::new();
+    let mut avg_mood = TrackMood::default();
+    let mut avg_genres = TrackGenres::default();
     let mut total_recency_weight = 0.0;
 
     for (song_score, listened_at) in scrobbles {
@@ -57,14 +57,14 @@ pub fn guess_mood(
 
         avg_mood += song_score.mood * recency_weight;
 
-        for (key, value) in song_score.genres {
-            *avg_genres.entry(key).or_insert(0.0) += recency_weight * value;
+        for (key, value) in song_score.genres.0 {
+            *avg_genres.0.entry(key).or_insert(0.0) += recency_weight * value;
         }
     }
 
     avg_mood /= total_recency_weight;
 
-    for weight in avg_genres.values_mut() {
+    for weight in avg_genres.0.values_mut() {
         *weight /= total_recency_weight;
     }
 
@@ -106,7 +106,7 @@ pub fn guess_mood(
     Ok(moods)
 }
 
-fn get_best_cluster(clusters: &[MoodCentroid], genres: &HashMap<String, f32>) -> u32 {
+fn get_best_cluster(clusters: &[MoodCentroid], genres: &TrackGenres) -> u32 {
     let mut doc_freq: HashMap<String, usize> = HashMap::new();
     for cluster in clusters {
         for tag in &cluster.top_tags {
@@ -123,6 +123,7 @@ fn get_best_cluster(clusters: &[MoodCentroid], genres: &HashMap<String, f32>) ->
         .collect();
 
     let user_tf_idf: HashMap<String, f32> = genres
+        .0
         .iter()
         .map(|(genre, &tf)| {
             let idf_value = idf.get(genre).copied().unwrap_or(0.0);
