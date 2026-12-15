@@ -20,3 +20,5 @@ pub const SYNC_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
 pub const KV_SYNC_LAST_SUCCESS: &str = "sync:last_success";
 
 pub const KV_AUDIOMUSE_ITEM_PREFIX: &str = "am:i:";
+
+pub const KV_PLAYLIST_PREFIX: &str = "p:";

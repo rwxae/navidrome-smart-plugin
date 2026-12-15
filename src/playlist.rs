@@ -55,7 +55,7 @@ impl Playlist {
     }
 
     fn get_cache_key(&self) -> String {
-        format!("{}:{}", self.owner, self.kind)
+        format!("{}{}:{}", KV_PLAYLIST_PREFIX, self.owner, self.kind)
     }
 
     fn reorder(&mut self, am: &audiomuse::Client) -> Result<&Self, Error> {
