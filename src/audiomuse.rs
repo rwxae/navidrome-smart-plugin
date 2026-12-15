@@ -4,6 +4,7 @@ use std::{
 };
 
 use anyhow::{Error, anyhow};
+use base64::prelude::*;
 use extism_pdk::warn;
 use nd_pdk::host::{
     http::{self, HTTPResponse},
@@ -248,20 +249,30 @@ pub struct TrackPayload {
     pub fp: String,
 }
 
-impl From<SyncResponseTrack> for TrackPayload {
-    fn from(value: SyncResponseTrack) -> Self {
-        Self {
+impl TryFrom<SyncResponseTrack> for TrackPayload {
+    type Error = base64::DecodeError;
+
+    fn try_from(value: SyncResponseTrack) -> Result<Self, Self::Error> {
+        let payload = Self {
             energy: value.energy,
             mood: value.mood_vector.into(),
             genres: value.other_features.into(),
-            embedding: parse_embedding(&value.embedding),
+            embedding: parse_embedding(&value.embedding)?,
             fp: value.fp,
-        }
+        };
+        Ok(payload)
     }
 }
 
-fn parse_embedding(raw: &str) -> Vec<f32> {
-    todo!()
+fn parse_embedding(raw: &str) -> Result<Vec<f32>, base64::DecodeError> {
+    let embedding = BASE64_STANDARD
+        .decode(raw)?
+        .as_chunks::<{ size_of::<f32>() }>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
+        .collect();
+    Ok(embedding)
 }
 
 #[derive(Debug)]
